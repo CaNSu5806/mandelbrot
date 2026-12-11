@@ -59,6 +59,7 @@ STATE = {
 VST3_CLASS = "7F68D91F9BEB4C7292F650C3A016EF83"
 
 failures = []
+disturbances = []
 
 
 def check(what, ok, detail=""):
@@ -137,7 +138,13 @@ def main():
             [sys.executable, os.path.join(HERE, "rawdawg_drive.py"), project, preset, *steps], env=denv, capture_output=True, text=True, check=False
         )
         problems = [line for line in done.stdout.splitlines() if "no window" in line or "exited early" in line or "unknown" in line]
-        check(f"rawDAWg driven through {os.path.basename(project)} ({preset})", done.returncode == 0 and not problems, "; ".join(problems))
+        for line in done.stdout.splitlines():
+            if line.startswith("movewin:"):
+                print("  " + line)
+            if line.startswith("disturbed:"):
+                print("  " + line)
+                disturbances.append(line)
+        check(f"rawDAWg driven through {os.path.basename(project)} ({preset})", done.returncode in (0, 3) and not problems, "; ".join(problems))
 
     def shot(name):
         return os.path.join(out, f"rawdawg-{name}.png")
@@ -261,6 +268,11 @@ def main():
                 idle, playing = meter_pixels(shot(fmt + "-10-insert-idle"), box), meter_pixels(shot(fmt + "-11-insert-playing"), box)
                 check(f"{label}: dark when idle, level while playing", idle == 0 and playing > 300, f"{idle} -> {playing} lit pixels")
 
+    if disturbances:
+        # The desktop has one pointer, and someone else moved it while this ran: clicks may have
+        # landed anywhere. Neither a pass nor a finding about the plugin.
+        print(f"\nDISTURBED: the pointer was moved by another source {len(disturbances)} time(s); {len(failures)} failed checks. Repeat the run.")
+        return 3
     print(f"\n{'PASSED' if not failures else 'FAILED'}: {len(failures)} failed checks")
     for f in failures:
         print("  failed:", f)

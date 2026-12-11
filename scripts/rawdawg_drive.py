@@ -26,6 +26,9 @@ Steps (coordinates are pixels relative to the current origin window):
     windows                      print the X window tree
     kill                         terminate rawDAWg (it is terminated at the end anyway)
 
+Exit status: 0 done, 1 a step could not be carried out, 2 usage, 3 the pointer was moved by
+someone else during the run (it is the desktop's one pointer): the run proves nothing, repeat it.
+
 Keyboard input is deliberately absent: under XWayland (WSLg) synthetic key
 events do not reach the host's window, and a key left down would stay down in
 the X server. Needs libX11, libXtst and `xwininfo`; X11 only.
@@ -64,6 +67,9 @@ def load_x11():
     x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
     x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
     x11.XMoveWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int]
+    x11.XDefaultRootWindow.restype = ctypes.c_ulong
+    x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    x11.XQueryPointer.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7
     x11.XGetImage.restype = ctypes.POINTER(XImage)
     x11.XGetImage.argtypes = [
         ctypes.c_void_p,
@@ -155,6 +161,22 @@ def main():
         origin = [main_window[4], main_window[5]]
         print(f"rawDAWg window {main_window[2]}x{main_window[3]} at {origin[0]},{origin[1]}")
 
+        root = x11.XDefaultRootWindow(display)
+        disturbed = []
+
+        def pointer():
+            r, c, m = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+            rx, ry, wx, wy = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+            x11.XQueryPointer(display, root, *(ctypes.byref(v) for v in (r, c, rx, ry, wx, wy, m)))
+            return rx.value, ry.value
+
+        def expect_at(x, y, when):
+            """The pointer is shared with the person at the machine: notice when it was moved."""
+            at = pointer()
+            want = (origin[0] + x, origin[1] + y)
+            if abs(at[0] - want[0]) > 2 or abs(at[1] - want[1]) > 2:
+                disturbed.append(f"{when}: the pointer is at {at}, this script put it at {want}")
+
         def move(x, y):
             xtst.XTestFakeMotionEvent(display, -1, origin[0] + x, origin[1] + y, 0)
             x11.XSync(display, 0)
@@ -176,20 +198,24 @@ def main():
                 which = 3 if op == "rclick" else 1
                 move(x, y)
                 time.sleep(0.3)  # the host must have drawn a frame with the pointer here before the press
+                expect_at(x, y, f"before {step}")
                 for _ in range(2 if op == "dclick" else 1):
                     button(True, which)
                     time.sleep(0.08)
                     button(False, which)
                     time.sleep(0.12)
+                expect_at(x, y, f"after {step}")
             elif op == "drag":
                 x1, y1, x2, y2 = (int(v) for v in arg.split(","))
                 move(x1, y1)
-                time.sleep(0.2)
+                time.sleep(0.3)
+                expect_at(x1, y1, f"before {step}")
                 button(True)
                 try:
                     for i in range(1, 11):
                         move(x1 + (x2 - x1) * i // 10, y1 + (y2 - y1) * i // 10)
                         time.sleep(0.05)
+                    expect_at(x2, y2, f"at the end of {step}")
                 finally:
                     button(False)
             elif op in ("origin", "movewin", "grab"):
@@ -205,7 +231,23 @@ def main():
                     x, y = (int(v) for v in value.split(","))
                     x11.XMoveWindow(display, found[0], x, y)
                     x11.XSync(display, 0)
-                    time.sleep(0.8)
+                    # The window manager moves it when it gets round to it. Wait until the
+                    # window has left its old place and rests somewhere: coordinates taken
+                    # before that would point at whatever lies under the old position.
+                    start, settled, previous = (found[4], found[5]), False, None
+                    for _ in range(25):
+                        time.sleep(0.2)
+                        now = find_window(pattern, 1.0)
+                        position = (now[4], now[5]) if now else None
+                        if position and position != start and position == previous:
+                            settled = True
+                            break
+                        previous = position
+                    if not settled and (abs(start[0] - x) > 60 or abs(start[1] - y) > 60):
+                        print(f"movewin: no window moved to {x},{y} (it is at {previous})")
+                        status = 1
+                    else:
+                        print(f"movewin: {found[1]!r} rests at {previous or start}")
                 else:
                     image = x11.XGetImage(display, found[0], 0, 0, found[2], found[3], 0xFFFFFFFF, 2)
                     if not image or image.contents.bits_per_pixel != 32:
@@ -223,6 +265,10 @@ def main():
                 print("unknown step", step)
                 status = 2
                 break
+        for line in disturbed:
+            print("disturbed:", line)
+        if disturbed and status == 0:
+            status = 3
     finally:
         if display:
             for which in (1, 3):
