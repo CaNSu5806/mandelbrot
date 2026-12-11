@@ -4,9 +4,9 @@
 //! cargo xtask render   --preset "Golden Spiral" --input chord --seconds 10 --out golden.wav
 //!                      [--rate 48000] [--param key=value ...]
 //! cargo xtask listen   --out artifacts/listening [--manifest docs/verification/listening-manifest.md]
-//! cargo xtask bench    [--seconds 20] [--target-minutes 10] [--out docs/verification/bench.md]
+//! cargo xtask bench    [--seconds 20] [--target-minutes 10 [--enforce-target]] [--out docs/verification/bench.md]
 //! cargo xtask soak     --minutes 30 [--log docs/verification/logs/soak.txt]
-//! cargo xtask package  [--target x86_64-pc-windows-gnu] [--out dist] [--no-build]
+//! cargo xtask package  [--target x86_64-pc-windows-gnu] [--out dist]
 //! cargo xtask install  --from dist/<package> [--clap-dir DIR] [--vst3-dir DIR] [--force]
 //! cargo xtask abi-smoke --clap <file> --vst3 <bundle-or-file> [--expect-version X.Y.Z]
 //! ```

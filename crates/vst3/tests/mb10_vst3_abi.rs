@@ -611,7 +611,8 @@ fn parameters_are_the_schema_plus_hidden_midi_controllers() {
             assert_eq!(c.getParameterInfo(i as i32, &mut info), kResultOk);
             assert_eq!(info.id, d.id.id(), "{}", d.key);
             assert_eq!(wstr(&info.title), d.label);
-            assert_eq!(wstr(&info.units), d.unit_label());
+            // The value text carries the unit; a second one here would be shown twice.
+            assert_eq!(wstr(&info.units), "", "{}", d.key);
             assert_eq!(info.stepCount, 0);
             assert_eq!(info.flags, ParameterInfo_::ParameterFlags_::kCanAutomate as i32, "{}: automatable, visible, writable", d.key);
             assert!((info.defaultNormalizedValue - d.default_normalized()).abs() < 1e-15);

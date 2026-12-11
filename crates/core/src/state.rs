@@ -86,6 +86,9 @@ impl std::error::Error for StateError {}
 enum J {
     Null,
     Bool(bool),
+    /// A number written as an integer token.
+    Int(f64),
+    /// Any other finite number.
     Num(f64),
     Str(String),
     Arr(Vec<J>),
@@ -113,10 +116,10 @@ impl<'de> Visitor<'de> for JVisitor {
         Ok(J::Bool(v))
     }
     fn visit_i64<E>(self, v: i64) -> Result<J, E> {
-        Ok(J::Num(v as f64))
+        Ok(J::Int(v as f64))
     }
     fn visit_u64<E>(self, v: u64) -> Result<J, E> {
-        Ok(J::Num(v as f64))
+        Ok(J::Int(v as f64))
     }
     fn visit_f64<E: de::Error>(self, v: f64) -> Result<J, E> {
         if v.is_finite() {
@@ -187,7 +190,8 @@ fn check_envelope(doc: &J, format: &str, allowed: &[&str]) -> Result<(), StateEr
         _ => return Err(StateError::WrongPlugin),
     }
     match doc.get("version") {
-        Some(J::Num(v)) if *v == STATE_VERSION as f64 => {}
+        // An integer token only: `1.0` or `1e0` is not a version.
+        Some(J::Int(v)) if *v == STATE_VERSION as f64 => {}
         _ => return Err(StateError::UnsupportedVersion),
     }
     let J::Obj(entries) = doc else { return Err(StateError::Malformed("not an object".into())) };
@@ -214,7 +218,7 @@ fn params_from(doc: &J) -> Result<ParamValues, StateError> {
     for (key, value) in entries {
         let id = ParamId::from_key(key).ok_or_else(|| StateError::UnknownKey(format!("params.{key}")))?;
         match value {
-            J::Num(n) if id.desc().is_valid_plain(*n) => values[id.index()] = *n,
+            J::Num(n) | J::Int(n) if id.desc().is_valid_plain(*n) => values[id.index()] = crate::params::flush_tiny(*n),
             _ => return Err(StateError::BadValue(format!("params.{key}"))),
         }
     }

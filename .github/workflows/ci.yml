@@ -175,11 +175,9 @@ jobs:
             diff <(tr -d '\r' < THIRD-PARTY-NOTICES.md) <(tr -d '\r' < "$RUNNER_TEMP/notices.md") | head -40 || true
             exit 1
           fi
+      # What cargo resolved, not the text of the manifests: crates.io only, every requirement `=x.y.z`.
       - name: No Git dependencies, every pin exact
         run: |
           set -euo pipefail
-          if grep -n 'git = ' Cargo.toml crates/*/Cargo.toml xtask/Cargo.toml; then echo "::error::Git dependencies are not allowed"; exit 1; fi
-          if grep -n 'source = "git+' Cargo.lock; then echo "::error::a Git source in Cargo.lock"; exit 1; fi
-          # every crates.io dependency in a manifest is pinned with `=`
-          loose="$(grep -nE '^[a-z0-9_-]+ = ("|\{ version = ")[0-9^~]' Cargo.toml crates/*/Cargo.toml xtask/Cargo.toml || true)"
-          if [ -n "$loose" ]; then echo "::error::dependencies without an exact pin:"; echo "$loose"; exit 1; fi
+          cargo metadata --format-version 1 --locked > "$RUNNER_TEMP/metadata.json"
+          python3 scripts/check_pins.py < "$RUNNER_TEMP/metadata.json"

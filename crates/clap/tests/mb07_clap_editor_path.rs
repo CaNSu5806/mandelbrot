@@ -249,41 +249,94 @@ impl OutputEventBuffer for Limited {
             return Err(TryPushError::new());
         }
         self.room -= 1;
-        if let Some(CoreEventSpace::ParamValue(v)) = event.as_core_event() {
-            self.taken.push(Out::Value(P::from_id(v.param_id().unwrap().get()).unwrap(), v.value()));
+        let id = |raw: Option<clack_plugin::utils::ClapId>| P::from_id(raw.unwrap().get()).unwrap();
+        match event.as_core_event() {
+            Some(CoreEventSpace::ParamGestureBegin(g)) => self.taken.push(Out::Begin(id(g.param_id()))),
+            Some(CoreEventSpace::ParamGestureEnd(g)) => self.taken.push(Out::End(id(g.param_id()))),
+            Some(CoreEventSpace::ParamValue(v)) => self.taken.push(Out::Value(id(v.param_id()), v.value())),
+            _ => {}
         }
         Ok(())
     }
 }
 
 #[test]
-fn a_full_host_output_queue_delays_the_report_but_not_the_change() {
-    let mut rig = Rig::new();
-    let port = editor_port(&rig.core);
-    for (id, v) in [(P::Ratio, 2.5), (P::Depth, 4.0), (P::Decay, 0.2)] {
-        assert!(port.begin(id));
-        port.set(id, v);
-        port.end(id);
+fn a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order() {
+    let edits = [(P::Ratio, 2.5), (P::Depth, 4.0), (P::Decay, 0.2)];
+    let want: Vec<Out> = edits.iter().flat_map(|(id, v)| [Out::Begin(*id), Out::Value(*id, *v), Out::End(*id)]).collect();
+    // `room` events are accepted per block, the rest refused: 0 for the
+    // first blocks, then every pattern from one event per block upwards.
+    for room in 1..=4usize {
+        let mut rig = Rig::new();
+        let port = editor_port(&rig.core);
+        for (id, v) in edits {
+            assert!(port.begin(id));
+            port.set(id, v);
+            port.end(id);
+        }
+        // What the host reads back is the edit, at once.
+        assert_eq!(rig.core.params.get(P::Ratio), 2.5);
+        // The host's output list refuses everything: nothing is consumed and nothing is lost.
+        for _ in 0..3 {
+            let mut full = Limited { room: 0, taken: Vec::new() };
+            drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut full));
+            assert!(full.taken.is_empty());
+        }
+        let mut seen = Vec::new();
+        for _ in 0..40 {
+            let mut some = Limited { room, taken: Vec::new() };
+            drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut some));
+            seen.extend(some.taken);
+        }
+        assert_eq!(seen, want, "room for {room} per block: every gesture begins, carries its value and ends, in order");
+        assert_eq!(
+            (rig.engine.values().get(P::Ratio), rig.engine.values().get(P::Depth), rig.engine.values().get(P::Decay)),
+            (2.5, 4.0, 0.2)
+        );
+        assert!(rig.renotify.iter().all(|r| !r), "nothing is owed to the host any more");
+        assert!(rig.block().is_empty());
     }
-    // The host's output list refuses everything this block.
-    let mut full = Limited { room: 0, taken: Vec::new() };
-    drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut full));
-    // The engine has the values regardless, and so does what the host reads back.
-    assert_eq!((rig.engine.values().get(P::Ratio), rig.engine.values().get(P::Depth), rig.engine.values().get(P::Decay)), (2.5, 4.0, 0.2));
-    assert_eq!(rig.core.params.get(P::Ratio), 2.5);
-    assert_eq!(rig.renotify.iter().filter(|r| **r).count(), 3, "three values are owed to the host");
-    // Next block there is room for two: two are reported, one stays owed.
-    let mut some = Limited { room: 2, taken: Vec::new() };
-    drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut some));
-    assert_eq!(
-        some.taken,
-        vec![Out::Value(P::Depth, 4.0), Out::Value(P::Ratio, 2.5)],
-        "reported in parameter order, with the engine's current value"
-    );
-    assert_eq!(rig.renotify.iter().filter(|r| **r).count(), 1);
-    // Then the rest; after that nothing more is sent.
-    assert_eq!(rig.block(), vec![Out::Value(P::Decay, 0.2)]);
-    assert!(rig.block().is_empty());
+}
+
+#[test]
+fn a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_survive_it() {
+    let mut rig = Rig::new();
+    rig.block();
+    // Block k is running. The main thread loads a state...
+    rig.core.post_restore(&ParamValues::default().with(P::Depth, 4.0));
+    // ...and the audio thread, which has not seen it yet, publishes an
+    // automation point of the old patch (what `translate` does).
+    rig.core.params.set(P::Depth, 1.0);
+    // Block k+1 takes the restore.
+    rig.block();
+    assert_eq!(rig.engine.values().get(P::Depth), 4.0);
+    assert_eq!(rig.core.params.get(P::Depth), 4.0, "what the host reads back and saves is what the engine plays");
+}
+
+#[test]
+fn a_value_the_full_backlog_refuses_is_not_published_either() {
+    let rig = Rig::new();
+    let port = editor_port(&rig.core);
+    let before = rig.core.params.get(P::Ratio);
+    assert!(port.begin(P::Ratio));
+    // Nobody drains: fill the backlog with other gestures until it refuses.
+    let mut rounds = 0;
+    while port.rejected_edits() == 0 {
+        for id in P::ALL {
+            if id != P::Ratio && port.begin(id) {
+                port.set(id, id.desc().min);
+                port.end(id);
+            }
+        }
+        rounds += 1;
+        assert!(rounds < 100_000, "the backlog never filled");
+    }
+    let refused = port.rejected_edits();
+    port.set(P::Ratio, 2.9);
+    assert!(port.rejected_edits() > refused, "the value was expected to be refused by the full backlog");
+    assert_eq!(rig.core.params.get(P::Ratio), before, "a refused edit must not be what the host reads back");
+    // The gesture that was begun can still be ended.
+    port.end(P::Ratio);
 }
 
 #[test]
@@ -293,8 +346,9 @@ fn editor_threads_and_restores_running_concurrently_stay_consistent() {
     let mut rig = Rig::new();
     let core = rig.core.clone();
     let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let made = Arc::new(std::sync::atomic::AtomicU64::new(0));
     let editor = {
-        let stop = stop.clone();
+        let (stop, made) = (stop.clone(), made.clone());
         std::thread::spawn(move || {
             let port = editor_port(&core);
             let mut n = 0u64;
@@ -304,6 +358,7 @@ fn editor_threads_and_restores_running_concurrently_stay_consistent() {
                     port.end(P::Ratio);
                 }
                 n += 1;
+                made.store(n, std::sync::atomic::Ordering::Relaxed);
                 if n % 64 == 0 {
                     std::thread::yield_now();
                 }
@@ -311,6 +366,10 @@ fn editor_threads_and_restores_running_concurrently_stay_consistent() {
             n
         })
     };
+    // The two threads have to overlap: wait until the editor is editing.
+    while made.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        std::thread::yield_now();
+    }
     let mut all = Vec::new();
     for round in 0..3_000u32 {
         if round % 7 == 0 {

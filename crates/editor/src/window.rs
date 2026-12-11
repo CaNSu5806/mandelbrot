@@ -126,10 +126,13 @@ impl egui_baseview::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut egui_baseview::Frame) {
-        // Drivers may load more while the first frames are painted. Each of
-        // those frames is bracketed on its own, so a library the host loads
-        // while the editor merely exists (hidden, or between frames later
-        // on) is not caught up in the pinning.
+        // Drivers may load more while the first frames are painted (the
+        // painting happens after this function returns, so a bracket runs
+        // from the start of one frame to the start of the next). Only the
+        // first frames are bracketed, so a library the host loads later,
+        // while the editor merely exists, is not caught up in the pinning.
+        // One that another thread loads during those first three frame
+        // intervals is (ADR 0002, accepted limitation 7).
         #[cfg(target_os = "linux")]
         if self.frames < 4 {
             if self.frames > 0 {
@@ -158,8 +161,13 @@ impl egui_baseview::App for App {
 ///
 /// The cure is to never let them unload: every library that appeared in
 /// the process while the editor's GL context was being created is marked
-/// `RTLD_NODELETE`. Only libraries the graphics stack pulled in are
-/// touched, not the host's.
+/// `RTLD_NODELETE`. That is: every library that appeared between the
+/// creation of the window and its fourth frame, the first time an editor
+/// opens. Libraries the host already had are not touched. One that another
+/// thread of the host loads inside that window of about a tenth of a second
+/// cannot be told apart from the graphics stack and is pinned with it: it
+/// then stays loaded until the process ends (ADR 0002, accepted limitation
+/// 7).
 #[cfg(target_os = "linux")]
 mod pin {
     use std::ffi::{c_char, c_int, c_void, CStr, CString};

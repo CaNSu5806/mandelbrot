@@ -4,10 +4,12 @@
     cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log
     python3 scripts/check_test_inventory.py test.log
 
-CI runs this on both systems so that a test file cannot be left out by a name pattern, a
-feature gate or a platform condition without the job failing. Every file directly under a
-`tests/` directory of a workspace member is a test target; each must appear in the log as
-`Running tests/<name>.rs` with a passing `test result:` and at least one test executed.
+CI runs this on both systems so that a test target cannot be left out by a name pattern, a
+package filter, a feature gate or a platform condition without the job failing. Every file
+directly under a `tests/` directory of a workspace member is a test target; each must appear
+in the log as `Running tests/<name>.rs` with a passing `test result:` and at least one test
+executed. The same holds for the unit tests of every member whose sources contain a `#[test]`
+(`Running unittests src/lib.rs (…/deps/<crate>-<hash>)`).
 """
 import re
 import sys
@@ -24,14 +26,35 @@ def expected_targets():
     return targets
 
 
+def crate_name(member):
+    """The name cargo gives the member's test executable: `[lib] name`, else the package name."""
+    text = (member / "Cargo.toml").read_text()
+    lib = re.search(r"^\[lib\][^\[]*?^name\s*=\s*\"([^\"]+)\"", text, re.M | re.S)
+    package = re.search(r"^\[package\][^\[]*?^name\s*=\s*\"([^\"]+)\"", text, re.M | re.S)
+    return (lib or package).group(1).replace("-", "_")
+
+
+def expected_unit_targets():
+    """`unit:<crate>` for every workspace member with a `#[test]` in its sources."""
+    targets = []
+    for member in sorted(list((ROOT / "crates").glob("*")) + [ROOT / "xtask"]):
+        if (member / "Cargo.toml").is_file() and any("#[test]" in f.read_text() for f in (member / "src").rglob("*.rs")):
+            targets.append(f"unit:{crate_name(member)}")
+    return targets
+
+
 def ran_targets(log):
-    """Maps each `Running tests/x.rs` line to (passed, failed) of the result that follows it."""
+    """Maps each `Running tests/x.rs` (or `unit:<crate>`) to (ok, passed, failed) of the result that follows it."""
     ran = {}
     current = None
     for line in log.splitlines():
         m = re.search(r"Running (tests[/\\][A-Za-z0-9_]+\.rs)", line)
         if m:
             current = m.group(1).replace("\\", "/")
+            continue
+        m = re.search(r"Running unittests src[/\\](?:lib|main)\.rs \(.*[/\\]([A-Za-z0-9_]+)-[0-9a-f]+(?:\.exe)?\)", line)
+        if m:
+            current = f"unit:{m.group(1)}"
             continue
         if re.search(r"Running (unittests|src)", line) or "Doc-tests" in line:
             current = None
@@ -63,8 +86,8 @@ def main(argv):
         print("usage: check_test_inventory.py <cargo test log>", file=sys.stderr)
         return 2
     log = Path(argv[1]).read_text(encoding="utf-8", errors="replace")
-    expected = expected_targets()
-    if not expected:
+    expected = expected_targets() + expected_unit_targets()
+    if not expected_targets() or not expected_unit_targets():
         print("::error::no test targets found in the repository")
         return 1
     problems, ran = check(log, expected)

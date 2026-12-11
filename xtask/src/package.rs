@@ -112,15 +112,16 @@ pub fn package(args: &Args) -> Res<()> {
     let target = args.get("--target");
     let plat = platform(target)?;
     let root = root();
-    if !args.flag("--no-build") {
-        let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
-        cmd.current_dir(&root).args(["build", "--release", "--locked", "-p", "mandelbrot-clap", "-p", "mandelbrot-vst3"]);
-        if let Some(t) = target {
-            cmd.args(["--target", t]);
-        }
-        if !cmd.status()?.success() {
-            return Err("release build failed".into());
-        }
+    // Always built here (cargo does nothing if they are current): a package
+    // is named after the workspace version, so it must not be assembled
+    // from binaries of an earlier one that happen to lie in `target`.
+    let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    cmd.current_dir(&root).args(["build", "--release", "--locked", "-p", "mandelbrot-clap", "-p", "mandelbrot-vst3"]);
+    if let Some(t) = target {
+        cmd.args(["--target", t]);
+    }
+    if !cmd.status()?.success() {
+        return Err("release build failed".into());
     }
     let mut built = root.join("target");
     if let Some(t) = target {
@@ -257,22 +258,37 @@ pub fn install(args: &Args) -> Res<()> {
     let vst3_dir = args.get("--vst3-dir").map(PathBuf::from).or_else(|| default_dir(".vst3", "VST3")).ok_or("no VST3 folder")?;
     let (clap_to, vst3_to) = (clap_dir.join(CLAP_NAME), vst3_dir.join(VST3_NAME));
     let force = args.flag("--force");
+    // "Exists" includes a symbolic link whose target is gone (a developer's
+    // link into `target/`): writing through it would create a file outside
+    // the folder that was asked for.
     for existing in [&clap_to, &vst3_to] {
-        if existing.exists() && !force {
+        if present(existing) && !force {
             return Err(format!("{} already exists; nothing was installed (pass --force to replace it)", existing.display()).into());
         }
     }
-    if clap_to.exists() {
-        std::fs::remove_file(&clap_to)?;
-    }
-    if vst3_to.exists() {
-        std::fs::remove_dir_all(&vst3_to)?;
+    for existing in [&clap_to, &vst3_to] {
+        remove_existing(existing)?;
     }
     copy_tree(&from.join(CLAP_NAME), &clap_to)?;
     copy_tree(&from.join(VST3_NAME), &vst3_to)?;
     println!("installed CLAP to {}", clap_to.display());
     println!("installed VST3 to {}", vst3_to.display());
     Ok(())
+}
+
+/// `true` if something has this name, including a symbolic link that
+/// points nowhere.
+fn present(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+/// Removes the file, the folder or the link itself (never what a link points to).
+fn remove_existing(path: &Path) -> Res<()> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => Ok(std::fs::remove_dir_all(path)?),
+        Ok(_) => Ok(std::fs::remove_file(path)?),
+        Err(_) => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -388,5 +404,42 @@ mod tests {
         assert!(install(&Args(vec![])).is_err(), "--from is required");
         std::fs::remove_dir_all(&pkg).unwrap();
         std::fs::remove_dir_all(&dest).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn install_never_writes_through_a_link_that_points_nowhere() {
+        let plat = platform(None).unwrap();
+        let (pkg, dest, elsewhere) = (temp("link-src"), temp("link-dst"), temp("link-elsewhere"));
+        fake_package(&pkg, &plat);
+        for d in [dest.join("clap"), dest.join("vst3"), elsewhere.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // A developer's link to a build product that has since been deleted.
+        let target = elsewhere.join("libmandelbrot_clap.so");
+        std::os::unix::fs::symlink(&target, dest.join("clap").join(CLAP_NAME)).unwrap();
+        let run = |extra: &[&str]| {
+            let mut argv: Vec<String> =
+                ["--from", &pkg.to_string_lossy(), "--clap-dir", &dest.join("clap").to_string_lossy(), "--vst3-dir"]
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect();
+            argv.push(dest.join("vst3").to_string_lossy().into_owned());
+            argv.extend(extra.iter().map(|s| s.to_string()));
+            install(&Args(argv))
+        };
+        let err = run(&[]).unwrap_err().to_string();
+        assert!(err.contains("already exists"), "{err}");
+        assert!(!target.exists(), "nothing may be written outside the folders that were given");
+        assert!(!dest.join("vst3").join(VST3_NAME).exists(), "and nothing is installed partly");
+        // With the opt-in the link itself is replaced by the plugin.
+        run(&["--force"]).expect("forced install over the link");
+        assert!(!target.exists());
+        let installed = dest.join("clap").join(CLAP_NAME);
+        assert!(installed.symlink_metadata().unwrap().is_file(), "a real file, not a link");
+        assert_eq!(std::fs::read_to_string(&installed).unwrap(), format!("contents of {CLAP_NAME}"));
+        for d in [pkg, dest, elsewhere] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 }

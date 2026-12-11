@@ -69,7 +69,7 @@ Code (Cargo workspace, toolchain pinned in `rust-toolchain.toml`, every dependen
 | `crates/vst3` | The VST3 adapter (processor, controller, view, MIDI mapping). `tests/mb10_vst3_abi.rs`, `tests/mb10_vst3_gui.rs`. |
 | `test-support/` | A counting allocator (`alloc_guard.rs`) and a native test host window (`host_window.rs`), included by tests with `#[path]`. |
 | `xtask` | `render`, `listen`, `bench`, `soak`, `package`, `install`, `abi-smoke` |
-| `scripts/` | `mutation_check.py` (breaks the code on purpose and checks the tests notice), `release/` (the release workflow's logic as scripts) and `test_release_scripts.py` (their negative cases) |
+| `scripts/` | `mutation_check.py` (breaks the code on purpose and checks the tests notice), `release/` (the release workflow's logic as scripts), `check_pins.py` and `check_test_inventory.py` (CI gates), `test_release_scripts.py` (the negative cases of all of these), `windows_gnu_tests.sh` (the whole suite as Windows executables, from WSL), `rawdawg_journey.py` and `rawdawg_drive.py` (the host journey in an unmodified rawDAWg, with real pointer input) |
 
 ## How to work
 
@@ -222,6 +222,21 @@ artifacts/listening`, and the validators (`clap-validator`, `pluginval`; command
 - **Float-to-integer casts are slow in the inner loop** (they saturate). The phase wrap uses the
   2^52 rounding idiom (`osc::wrap_unit`); the same idiom for the table index measured *slower*
   and was not kept. Measure before "optimizing" the voice loop (`cargo xtask bench`).
+- **Subnormal numbers.** A weight that glides to nothing passes through 1e-38 … 1e-45 on the way,
+  and arithmetic on such numbers can be a hundred times slower. Values below 1e-30 are zero at
+  admission (`params::flush_tiny`) and amplitudes below 1e-20 are zero in the voice
+  (`voice::quiet`). Keep both when touching the amplitude path; `mb06_realtime` inspects the
+  tables sample by sample.
+- **Who writes the value the host reads back.** `SharedParams` is written by the editor's
+  thread, the main thread (restores) and the audio thread. The order rules are in ADR 0002
+  ("The store the host reads back"): the editor publishes before it queues, a restore and an
+  edit are serialized by a non-real-time mutex, and the audio thread republishes the patch when
+  it takes a restore. A change that reorders any of these brings back a store that disagrees
+  with the engine.
+- **Synthetic input in tests** (XTEST, `mb10_vst3_gui`, `scripts/rawdawg_drive.py`): wait for
+  the server's answer after every fake event (`check()` / `XSync`). A release that is still in
+  the socket when the connection closes is lost, and the button stays down for every X client
+  on the machine until something releases it.
 - **Stale plugin binaries in tests.** The ABI and embedding tests load the library that sits
   next to the test executable (`target/<profile>/deps/`). `target/<profile>/` itself is only
   refreshed by `cargo build` and may be stale.

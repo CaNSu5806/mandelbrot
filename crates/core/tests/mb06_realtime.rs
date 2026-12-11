@@ -267,6 +267,73 @@ fn idle_output_is_exact_silence_and_the_timeline_keeps_running() {
     assert!((want - 2.0).abs() > 0.5, "the check is not about a zero crossing");
 }
 
+/// Renders `samples` one at a time and returns how many subnormal numbers
+/// were seen, in the output or inside the voices' amplitude tables.
+fn subnormals_while_rendering(e: &mut Engine, samples: usize) -> usize {
+    let (mut l, mut r) = ([0.0f32; 1], [0.0f32; 1]);
+    let mut seen = 0;
+    for _ in 0..samples {
+        e.render(&mut l, &mut r);
+        seen += e.subnormal_amplitudes() + usize::from(l[0].is_subnormal()) + usize::from(r[0].is_subnormal());
+    }
+    seen
+}
+
+#[test]
+fn a_weight_that_glides_to_nothing_never_becomes_a_subnormal_amplitude() {
+    // Decay 0.55 -> 0 with every level open: the level-5 weights are
+    // (decay/2)^5, which is between 1e-38 and 1e-45 (a subnormal f32) for
+    // some 2000 samples of the glide unless they are floored. The same for
+    // Branch Mix gliding to either end, and for values that sit there.
+    let fs = 48_000.0;
+    let open = ParamValues::default()
+        .with(P::Depth, 5.0)
+        .with(P::BranchMix, 0.5)
+        .with(P::Decay, 0.55)
+        .with(P::VelocityDepth, 0.0)
+        .with(P::Spread, 1.0);
+    let chord = |e: &mut Engine| {
+        for key in [36u8, 43, 48, 52] {
+            e.handle(&EventKind::NoteOn { channel: 0, key, note_id: ANY, velocity: 0.9 });
+        }
+    };
+    for (what, id, target) in
+        [("Decay to 0", P::Decay, 0.0), ("Branch Mix to 0", P::BranchMix, 0.0), ("Branch Mix to 1", P::BranchMix, 1.0)]
+    {
+        let mut e = engine(fs, &open);
+        chord(&mut e);
+        assert_eq!(subnormals_while_rendering(&mut e, 2_000), 0);
+        e.set_param(id, target);
+        assert_eq!(subnormals_while_rendering(&mut e, 14_000), 0, "{what}: subnormal amplitudes during the glide");
+        assert!(e.active_voices() == 4 && e.take_meter().peak_l > 0.0, "{what}: the notes still sound");
+    }
+    // Values that stay in the dangerous band, straight from a patch.
+    for decay in [1.0e-7, 3.0e-8, 2.0e-9, 1.0e-12, 1.0e-30] {
+        let mut e = engine(fs, &open.with(P::Decay, decay));
+        chord(&mut e);
+        assert_eq!(subnormals_while_rendering(&mut e, 600), 0, "decay {decay}");
+    }
+    // A velocity that makes the voice's own gain subnormal.
+    let mut e = engine(fs, &open.with(P::VelocityAmp, 1.0));
+    e.handle(&EventKind::NoteOn { channel: 0, key: 48, note_id: ANY, velocity: 1.0e-40 });
+    assert_eq!(subnormals_while_rendering(&mut e, 600), 0, "velocity 1e-40");
+    // The floor removes nothing audible: against the exact model the error
+    // of a patch whose deep levels are faint stays at the usual size.
+    let faint = open.with(P::Decay, 0.004);
+    let mut e = engine(fs, &faint);
+    let mut o = Oracle::new(fs, &faint);
+    e.handle(&EventKind::NoteOn { channel: 0, key: 48, note_id: ANY, velocity: 0.9 });
+    o.handle(&EventKind::NoteOn { channel: 0, key: 48, note_id: ANY, velocity: 0.9 });
+    let mut worst = 0.0f64;
+    let (mut l, mut r) = ([0.0f32; 1], [0.0f32; 1]);
+    for _ in 0..4_800 {
+        e.render(&mut l, &mut r);
+        let (ol, or) = o.tick();
+        worst = worst.max((l[0] as f64 - ol).abs()).max((r[0] as f64 - or).abs());
+    }
+    assert!(worst < 2.0e-5, "engine against the exact model with faint levels: {worst}");
+}
+
 #[test]
 fn nothing_decays_into_denormals() {
     // Envelopes, smoothers and tails all end at exact values. Render long

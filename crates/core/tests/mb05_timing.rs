@@ -276,6 +276,9 @@ fn an_overflowing_block_fails_closed_and_keeps_the_patch_consistent() {
     }
     b.push(0, EventKind::Sustain { channel: 0, down: true });
     b.push(0, EventKind::PitchBend { channel: 0, value: 1.0 });
+    // A note that ends in this block; the host has not collected its end yet.
+    b.push(0, note_on(72));
+    b.push(100, EventKind::NoteChoke { addr: NoteAddr::key(0, 72) });
     assert!(block(&mut e, &b, 2_000).peak() > 0.01);
     // The offending block: MAX_EVENTS + 600 events with notes and automation mixed.
     b.clear();
@@ -306,6 +309,15 @@ fn an_overflowing_block_fails_closed_and_keeps_the_patch_consistent() {
     assert_eq!(e.values().get(P::Decay), want_decay);
     let m = e.take_meter();
     assert_eq!(m.event_overflows, 1, "the overflow is reported");
+    // The host still learns which notes ended: the one from before the
+    // overflow and the three voices the overflow cut, at the block's start.
+    let mut ended = Vec::new();
+    e.drain_note_ends(|end| {
+        ended.push((end.key, end.offset));
+        true
+    });
+    assert_eq!(ended, [(72, 0), (48, 0), (55, 0), (60, 0)], "note ends across an overflow");
+    assert_eq!(m.note_ends_dropped, 0);
     // The next block is normal again: a new note plays, at the unbent pitch.
     b.clear();
     b.push(0, note_on(69));
@@ -353,8 +365,11 @@ fn malformed_and_out_of_range_events_are_dropped_counted_or_clamped() {
     e.handle(&EventKind::ResetControllers { channel: 77 });
     e.handle(&EventKind::NoteOff { addr: NoteAddr { channel: 77, key: 300, note_id: -5 } });
     e.handle(&EventKind::NoteChoke { addr: NoteAddr { channel: 77, key: 300, note_id: -5 } });
+    e.handle(&EventKind::NoteOn { channel: 0, key: 60, note_id: -2, velocity: 1.0 });
+    // A channel of 256 must not wrap to channel 0 and release its note.
+    e.handle(&EventKind::NoteOff { addr: NoteAddr { channel: 256, key: 60, note_id: 3 } });
     assert_eq!(e.active_voices(), 0);
-    assert_eq!(e.take_meter().malformed_events, 12);
+    assert_eq!(e.take_meter().malformed_events, 7 + 13, "every one of the thirteen is counted");
     // Finite out-of-range automation clamps; non-finite is ignored.
     for d in DESCRIPTORS.iter() {
         e.handle(&EventKind::Param { id: d.id, plain: 1.0e12 });

@@ -24,6 +24,7 @@ limitations is not.
 | The host is never called while the editor holds a lock | ports only queue; delivery in `frame_done` or on the host's timer | adapter tests |
 | Honest telemetry | meters come from the audio thread; "audio not running" is shown instead of old data | `mb08_editor` |
 | No silent degradation | steals, ledger and event overflows, malformed events, dropped note ends and faults are counted and shown | `mb04`, `mb05`, `mb06`, `mb08` |
+| No denormal stall | values below 1e-30 are 0 at admission, amplitudes below 1e-20 are 0 in the voice; smoothers and envelopes end on exact values | `mb06_realtime` (amplitude tables inspected every sample while Decay and Branch Mix glide to nothing) |
 
 ## Notes and ownership (the rules)
 
@@ -73,12 +74,20 @@ limitations is not.
   sequence with that tie order produces the same samples (ABI test).
 * **Admission limit: 4096 events per block**, automation included. A block with more **fails closed**: every
   automated parameter takes its final value of the block (so the patch equals what the host believes), all notes,
-  tails, pedals and bends are reset, the block is exact silence, and `event_overflows` counts it. Nothing is queued
-  for later, so no note-off can be lost into a backlog. This is the one case where the output depends on block
-  partition, and it is an explicitly exceptional input.
-* **Malformed events** (channel ≥ 16, key ≥ 128, non-finite velocity or bend, invalid note ID) are dropped and
-  counted. Non-finite automation is ignored; finite out-of-range automation is clamped. State documents are never
-  clamped: out of range is rejected.
+  tails, pedals and bends are reset, the block is exact silence, and `event_overflows` counts it. Every voice that
+  is cut this way is reported as ended at the start of the block, and note ends that were still waiting for the host
+  are kept (only a host `reset` discards them: the host asked for it). Nothing is queued for later, so no note-off
+  can be lost into a backlog. This is the one case where the output depends on block partition, and it is an
+  explicitly exceptional input. The internal fault path (a non-finite sample, never expected) ends voices the same
+  way.
+* **Malformed events** (channel ≥ 16, key ≥ 128, non-finite velocity or bend, a note ID below −1, in any event kind)
+  are dropped and counted, by the adapters' checked constructors and again by the engine for whatever it is handed.
+  Non-finite automation is ignored; finite out-of-range automation is clamped. State documents are never clamped:
+  out of range is rejected, and `version` must be the integer 1 (`1.0` is rejected).
+* **Values too small to mean anything.** A parameter value, velocity or bend of magnitude below 1e-30 is taken as
+  exactly 0 where it enters (automation, editor, state documents), and an amplitude below 1e-20 (−400 dBFS) is
+  exactly 0 inside a voice. Neither changes a sample of the 32-bit output; both keep subnormal numbers, which some
+  processors compute a hundred times slower, out of the voice loop (ADR 0003).
 * A block of zero frames applies its events and renders nothing.
 
 ## Thread transport
@@ -94,8 +103,22 @@ limitations is not.
   (serialized by a mutex on the non-real-time side); the audio thread reads a whole set or nothing.
 * **Generations.** Every restore increments a counter; every editor edit carries the counter's value (6 bits) from
   when it was made. A value older than the patch it would be applied to is dropped; one made after a restore the
-  audio thread has not taken yet waits for it. Gesture begin/end always reach the host.
-* Telemetry: `SharedMeter` (atomics), published once per block, read by the editor at most once per frame.
+  audio thread has not taken yet waits for it. Gesture begin/end always reach the host: an event the host's output
+  queue refuses stays at the head of the editor's queue, with everything behind it, and is offered again in the next
+  block (CLAP), so order is kept and no gesture stays open.
+* **The store the host reads back** (`SharedParams`: `get_value`, `getParamNormalized`, saved state) has three
+  writers, and their order is fixed as follows. (1) An editor edit and a state restore are serialized by a mutex
+  held only by non-real-time threads: an edit is made wholly before a restore (which then replaces it in the store
+  and makes it stale in the queue) or wholly after it. (2) The editor publishes its value *before* queueing it, so
+  whatever the audio thread writes when it takes the edit, or a host event after it, comes later; a value the full
+  backlog refuses is taken back. (3) When the audio thread takes a restore it publishes the engine's whole patch
+  again, because automation of the previous patch may have been published after the main thread published the
+  restored one. At rest the store, the engine and the editor agree.
+* Telemetry: `SharedMeter` (atomics under a sequence lock), published once per block, read by the editor at most
+  once per frame. Everything but the peaks belongs to one block; the peaks are the largest since the last reading.
+  The reader never waits for the audio thread.
+* CLAP `tail.get` may be called on the host's main thread while the audio thread processes: it reads a word the
+  audio thread publishes after every block, never the engine.
 
 ## Overload, misuse and failure
 
@@ -125,7 +148,11 @@ limitations is not.
    explicit confirmation. Presets are never replaced silently.
 6. **Editor embedding:** Win32 `HWND` and X11 (including XWayland), embedded only, OpenGL only; no fallback
    renderer. On a machine without usable OpenGL the editor refuses to open.
-7. **GL libraries stay loaded (Linux)** after the first editor window (unloading them crashes hosts).
+7. **GL libraries stay loaded (Linux)** after the first editor window (unloading them crashes hosts). They are
+   recognised by when they appear: every library loaded into the process between the creation of the first editor
+   window and its fourth frame (about 0.1 s) is kept. A library that another thread of the host loads in exactly
+   that interval (another plugin, during a session load) is kept as well, until the process ends: it cannot be
+   unloaded or replaced on disk and reloaded. Nothing else is affected by it.
 8. **VST3 telemetry needs `IConnectionPoint`.** Without it the editor shows that meters are unavailable.
 9. **VST3 host without `IRunLoop` on Linux:** editor edits are delivered to the host from the editor's thread.
 10. **Panics.** None by design on the audio path. CLAP entry points catch one (clack); a VST3 entry point would

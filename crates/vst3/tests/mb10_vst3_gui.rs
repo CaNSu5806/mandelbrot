@@ -68,6 +68,53 @@ impl IRunLoopTrait for Frame {
 
 struct Handler {
     log: Arc<Mutex<Vec<String>>>,
+    /// The host's UI thread: the only thread a handler may be called on.
+    ui: std::thread::ThreadId,
+}
+
+impl Handler {
+    fn note(&self, what: String) {
+        let off = if std::thread::current().id() == self.ui { "" } else { " OFF-THREAD" };
+        self.log.lock().unwrap().push(format!("{what}{off}"));
+    }
+}
+
+/// Real pointer input (the XTEST extension), to hold a control of the editor.
+#[cfg(target_os = "linux")]
+mod pointer {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ConnectionExt as _;
+    use x11rb::protocol::xtest::ConnectionExt as _;
+    use x11rb::rust_connection::RustConnection;
+
+    const MOTION: u8 = 6;
+    const PRESS: u8 = 4;
+    const RELEASE: u8 = 5;
+
+    /// The left button, held down until this is dropped.
+    pub struct Held(RustConnection, u32);
+
+    /// Moves the pointer to `(x, y)` of `window` and presses the left button.
+    pub fn press(window: u32, x: i16, y: i16) -> Option<Held> {
+        let (conn, screen) = x11rb::connect(None).ok()?;
+        let root = conn.setup().roots[screen].root;
+        let at = conn.translate_coordinates(window, root, x, y).ok()?.reply().ok()?;
+        conn.xtest_fake_input(MOTION, 0, 0, root, at.dst_x, at.dst_y, 0).ok()?.check().ok()?;
+        // The editor has to draw a frame with the pointer there first.
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let held = Held(conn, root);
+        held.0.xtest_fake_input(PRESS, 1, 0, root, 0, 0, 0).ok()?.check().ok()?;
+        Some(held)
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            // `check` waits for the server's answer: a release that is still
+            // in the socket when the connection closes is lost, and the
+            // button would stay down for every later X client.
+            let _ = self.0.xtest_fake_input(RELEASE, 1, 0, self.1, 0, 0, 0).map(|c| c.check());
+        }
+    }
 }
 
 impl Class for Handler {
@@ -76,15 +123,15 @@ impl Class for Handler {
 
 impl IComponentHandlerTrait for Handler {
     unsafe fn beginEdit(&self, id: ParamID) -> tresult {
-        self.log.lock().unwrap().push(format!("begin {id}"));
+        self.note(format!("begin {id}"));
         kResultOk
     }
     unsafe fn performEdit(&self, id: ParamID, _valueNormalized: ParamValue) -> tresult {
-        self.log.lock().unwrap().push(format!("perform {id}"));
+        self.note(format!("perform {id}"));
         kResultOk
     }
     unsafe fn endEdit(&self, id: ParamID) -> tresult {
-        self.log.lock().unwrap().push(format!("end {id}"));
+        self.note(format!("end {id}"));
         kResultOk
     }
     unsafe fn restartComponent(&self, _flags: int32) -> tresult {
@@ -138,7 +185,7 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
         ComPtr::from_raw(obj as *mut IEditController).unwrap()
     };
     let log = Arc::new(Mutex::new(Vec::new()));
-    let handler = ComWrapper::new(Handler { log: log.clone() }).to_com_ptr::<IComponentHandler>().unwrap();
+    let handler = ComWrapper::new(Handler { log: log.clone(), ui: std::thread::current().id() }).to_com_ptr::<IComponentHandler>().unwrap();
     let frame_obj = ComWrapper::new(Frame { timers: RefCell::new(Vec::new()), log: log.clone() });
     let frame = frame_obj.to_com_ptr::<IPlugFrame>().unwrap();
     // The host's UI loop: fire every registered timer.
@@ -183,6 +230,29 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
             let appeared = host.wait(WAIT, &pump, |h| h.child_visible() && h.child_size() == Some((900, 600)));
             assert!(appeared, "round {round}: no visible 900x600 child in the host window (size {:?})", host.child_size());
 
+            // Linux, first round: hold the Depth slider with real pointer
+            // input and keep holding while the host removes the view. The
+            // gesture has to be ended, and every call to the host's handler
+            // has to come from this (the UI) thread: the editor draws on a
+            // thread of its own there, and VST3 forbids handler calls from it.
+            #[cfg(target_os = "linux")]
+            let held = if round == 0 {
+                host.wait(Duration::from_millis(400), &pump, |_| false);
+                let held = pointer::press(host.child_id().expect("child window") as u32, 200, 403);
+                let began = host.wait(WAIT, &pump, |_| log.lock().unwrap().iter().any(|l| l.starts_with("begin ")));
+                if !began {
+                    assert!(
+                        !host_window::display_required(),
+                        "pressing the Depth slider did not start a gesture: {:?}",
+                        log.lock().unwrap()
+                    );
+                    println!("NOT RUN: the pointer press did not reach the editor (is the pointer in use?)");
+                }
+                held.filter(|_| began)
+            } else {
+                None
+            };
+
             host.resize(1000, 700);
             let mut bigger = ViewRect { left: 0, top: 0, right: 1000, bottom: 700 };
             assert_eq!(view.onSize(&mut bigger), kResultOk);
@@ -198,6 +268,17 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
             assert_eq!(view.removed(), kResultOk);
             if cfg!(target_os = "linux") {
                 assert!(log.lock().unwrap().iter().any(|l| l == "unregisterTimer"), "the timer was not unregistered");
+            }
+            #[cfg(target_os = "linux")]
+            if let Some(held) = held {
+                drop(held);
+                let calls: Vec<String> = log.lock().unwrap().iter().filter(|l| !l.contains("Timer")).cloned().collect();
+                let ends = calls.iter().filter(|l| l.starts_with("end ")).count();
+                let begins = calls.iter().filter(|l| l.starts_with("begin ")).count();
+                assert_eq!((begins, ends), (1, 1), "the gesture held while the view was removed must be ended once: {calls:?}");
+                assert!(calls.last().unwrap().starts_with("end "), "{calls:?}");
+                assert!(!calls.iter().any(|l| l.contains("OFF-THREAD")), "the host's handler was called from another thread: {calls:?}");
+                log.lock().unwrap().retain(|l| l.contains("Timer"));
             }
             assert!(frame_obj.timers.borrow().is_empty());
             assert!(host.wait(WAIT, &pump, |h| h.child_count() == 0), "round {round}: child window survived removed()");

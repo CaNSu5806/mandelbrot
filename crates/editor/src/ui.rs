@@ -22,6 +22,9 @@ use std::path::PathBuf;
 /// Frames without a new meter publish after which telemetry is shown as
 /// "audio not running" instead of a stale value.
 const STALE_FRAMES: u32 = 45;
+
+/// Status text when the plugin refuses an edit.
+const QUEUE_FULL: &str = "The plugin is not taking edits right now (its edit queue is full)";
 /// Sample rate assumed for the preview while no audio telemetry exists.
 pub const PREVIEW_SAMPLE_RATE: f64 = 48_000.0;
 /// Fundamental of the preview while nothing plays: A4.
@@ -160,6 +163,13 @@ impl EditorUi {
         let Some((m, seq)) = port.meter() else { return false };
         // The counter only moves when the audio thread publishes, so "live"
         // means a publish happened since the last frame that saw one.
+        // Visual ballistics only: a held value falls, and is never below
+        // the newest real measurement. (Falling first matters: a steady
+        // level is then shown as itself, not 7 % low, and a level just
+        // above the ceiling's knee still reads as "active".)
+        self.hold_l *= 0.93;
+        self.hold_r *= 0.93;
+        self.hold_pre *= 0.93;
         if seq != self.meter_seq {
             self.meter_seen = true;
             self.meter_seq = seq;
@@ -171,10 +181,6 @@ impl EditorUi {
         } else {
             self.meter_stale = self.meter_stale.saturating_add(1);
         }
-        // Visual ballistics only: held values fall back towards the latest real measurement.
-        self.hold_l *= 0.93;
-        self.hold_r *= 0.93;
-        self.hold_pre *= 0.93;
         true
     }
 
@@ -197,24 +203,31 @@ impl EditorUi {
         self.seen_restores = Some(now);
     }
 
-    /// One complete gesture: begin, value, end.
-    fn set_once(&mut self, port: &dyn HostPort, id: ParamId, plain: f64) {
+    /// One complete gesture: begin, value, end. `false` (and a status
+    /// line) if the plugin refused it.
+    fn set_once(&mut self, port: &dyn HostPort, id: ParamId, plain: f64) -> bool {
         if port.begin(id) {
             port.set(id, plain);
             port.end(id);
+            true
         } else {
-            self.status = "The plugin is not taking edits right now (its edit queue is full)".into();
+            self.status = QUEUE_FULL.into();
+            false
         }
     }
 
     /// Applies a whole patch from the editor: one gesture per parameter
-    /// that actually changes.
-    fn apply_patch(&mut self, port: &dyn HostPort, values: &ParamValues) {
+    /// that actually changes. Says what happened in the status line:
+    /// `loaded` if every change was taken, otherwise that the patch was
+    /// not (or only partly) applied.
+    fn apply_patch(&mut self, port: &dyn HostPort, values: &ParamValues, loaded: String) {
+        let mut refused = 0;
         for d in DESCRIPTORS.iter() {
-            if port.param(d.id) != values.get(d.id) {
-                self.set_once(port, d.id, values.get(d.id));
+            if port.param(d.id) != values.get(d.id) && !self.set_once(port, d.id, values.get(d.id)) {
+                refused += 1;
             }
         }
+        self.status = if refused == 0 { loaded } else { format!("Not loaded completely: {refused} control(s) were refused. {QUEUE_FULL}") };
     }
 
     fn rebuild_view(&mut self, port: &dyn HostPort) {
@@ -298,9 +311,8 @@ impl EditorUi {
                 pick = Some(if current.is_some() { (self.last_factory + 1) % FACTORY.len() } else { self.last_factory });
             }
             if let Some(i) = pick {
-                self.apply_patch(port, &FACTORY[i].values());
+                self.apply_patch(port, &FACTORY[i].values(), format!("Loaded {}", FACTORY[i].name));
                 self.last_factory = i;
-                self.status = format!("Loaded {}", FACTORY[i].name);
             }
             if ui.selectable_label(self.library_open, "Save / Load").on_hover_text("Your own preset files").clicked() {
                 self.library_open = !self.library_open;
@@ -311,8 +323,10 @@ impl EditorUi {
 
             // Master gain.
             self.param_slider(ui, port, ParamId::GainDb, 90.0);
+        });
 
-            // Real output meters.
+        // Real output meters, on a row of their own so that the two channels stay side by side.
+        ui.horizontal_wrapped(|ui| {
             if !telemetry {
                 ui.label(egui::RichText::new("Meters unavailable in this host").color(theme::DIM));
             } else if !self.meter_live() {
@@ -415,7 +429,7 @@ impl EditorUi {
         // The name doubles as the reset control (the slider itself only senses drags).
         let name = ui.add_sized([104.0, 16.0], egui::Label::new(d.label).truncate().sense(Sense::click())).on_hover_text(&tip);
         if name.double_clicked() {
-            self.set_once(port, id, d.default);
+            let _ = self.set_once(port, id, d.default);
         }
         let mut n = d.to_normalized(plain);
         ui.spacing_mut().slider_width = width;
@@ -427,7 +441,7 @@ impl EditorUi {
                 self.dragging = Some(id);
             } else {
                 self.suppressed = Some(id);
-                self.status = "The plugin is not taking edits right now (its edit queue is full)".into();
+                self.status = QUEUE_FULL.into();
             }
         }
         if resp.changed() && self.suppressed != Some(id) {
@@ -436,7 +450,7 @@ impl EditorUi {
                 port.set(id, value);
             } else {
                 // A click on the track or a keyboard step: a complete edit.
-                self.set_once(port, id, value);
+                let _ = self.set_once(port, id, value);
             }
         }
         if resp.drag_stopped() {
@@ -469,7 +483,7 @@ impl EditorUi {
                                 let resp = ui.selectable_label(on, name).on_hover_text(format!("Ratio {value:.3}"));
                                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("Ratio {name}")));
                                 if resp.clicked() {
-                                    self.set_once(port, ParamId::Ratio, value);
+                                    let _ = self.set_once(port, ParamId::Ratio, value);
                                 }
                             }
                         });
@@ -513,6 +527,9 @@ impl EditorUi {
             }
             if m.malformed_events > 0 {
                 notes.push(format!("{} malformed event(s) ignored", m.malformed_events));
+            }
+            if m.note_ends_dropped > 0 {
+                notes.push(format!("{} note end(s) were not collected by the host and were dropped", m.note_ends_dropped));
             }
             if m.steals > 0 {
                 notes.push(format!("{} voice(s) stolen (16 voices)", m.steals));
@@ -611,8 +628,7 @@ impl EditorUi {
     fn import(&mut self, path: &std::path::Path, port: &dyn HostPort) {
         match library::load(path) {
             Ok(preset) => {
-                self.apply_patch(port, &preset.params);
-                self.status = format!("Loaded {}", preset.name);
+                self.apply_patch(port, &preset.params, format!("Loaded {}", preset.name));
                 // A pending "Overwrite" question belonged to the sound that was just replaced.
                 self.confirm_overwrite = false;
             }

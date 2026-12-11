@@ -408,6 +408,9 @@ pub struct SharedMeter {
     /// Incremented on every publish. A reader that sees no change knows the
     /// audio thread is not running and must not present old data as live.
     seq: AtomicU32,
+    /// Sequence lock over everything but the peaks: odd while a publish is
+    /// writing.
+    guard: AtomicU32,
 }
 
 impl Default for SharedMeter {
@@ -429,11 +432,17 @@ impl Default for SharedMeter {
             malformed: AtomicU32::new(0),
             note_ends_dropped: AtomicU32::new(0),
             seq: AtomicU32::new(0),
+            guard: AtomicU32::new(0),
         }
     }
 }
 
 impl SharedMeter {
+    /// How often [`take`](Self::take) re-reads when a publish got in the
+    /// way. A publish takes some tens of nanoseconds and happens once per
+    /// audio block, so even a second collision in a row is not expected.
+    const READ_ATTEMPTS: usize = 64;
+
     /// Audio thread: publishes one block's measurements. Peaks accumulate
     /// until the reader takes them; everything else is the latest value.
     pub fn publish(&self, m: &Meter) {
@@ -445,40 +454,58 @@ impl SharedMeter {
         max(&self.peak_l, m.peak_l);
         max(&self.peak_r, m.peak_r);
         max(&self.pre_peak, m.pre_peak);
-        self.voices.store(m.voices, Ordering::Relaxed);
-        self.fundamental.store(m.fundamental.to_bits(), Ordering::Relaxed);
-        self.depth.store(m.depth.to_bits(), Ordering::Relaxed);
-        self.ratio.store(m.ratio.to_bits(), Ordering::Relaxed);
-        self.sample_rate.store(m.sample_rate.to_bits(), Ordering::Relaxed);
-        self.faults.store(m.faults, Ordering::Relaxed);
-        self.steals.store(m.steals, Ordering::Relaxed);
-        self.ledger_overflows.store(m.ledger_overflows, Ordering::Relaxed);
-        self.event_overflows.store(m.event_overflows, Ordering::Relaxed);
-        self.malformed.store(m.malformed_events, Ordering::Relaxed);
-        self.note_ends_dropped.store(m.note_ends_dropped, Ordering::Relaxed);
+        // Odd while the fields below are being written (a sequence lock:
+        // the reader takes only a set that belongs to one block).
+        self.guard.fetch_add(1, Ordering::AcqRel);
+        self.voices.store(m.voices, Ordering::Release);
+        self.fundamental.store(m.fundamental.to_bits(), Ordering::Release);
+        self.depth.store(m.depth.to_bits(), Ordering::Release);
+        self.ratio.store(m.ratio.to_bits(), Ordering::Release);
+        self.sample_rate.store(m.sample_rate.to_bits(), Ordering::Release);
+        self.faults.store(m.faults, Ordering::Release);
+        self.steals.store(m.steals, Ordering::Release);
+        self.ledger_overflows.store(m.ledger_overflows, Ordering::Release);
+        self.event_overflows.store(m.event_overflows, Ordering::Release);
+        self.malformed.store(m.malformed_events, Ordering::Release);
+        self.note_ends_dropped.store(m.note_ends_dropped, Ordering::Release);
+        self.guard.fetch_add(1, Ordering::AcqRel);
         self.seq.fetch_add(1, Ordering::Release);
     }
 
     /// Editor: reads the accumulated window, starts a new one, and returns
-    /// the publish counter.
+    /// the publish counter. Everything but the peaks comes from one block
+    /// (the peaks are the largest since the last call). Never waits for the
+    /// audio thread: it re-reads when a publish got in the way, a bounded
+    /// number of times.
     pub fn take(&self) -> (Meter, u32) {
-        let f = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Relaxed));
-        let m = Meter {
-            peak_l: f32::from_bits(self.peak_l.swap(0f32.to_bits(), Ordering::Relaxed)),
-            peak_r: f32::from_bits(self.peak_r.swap(0f32.to_bits(), Ordering::Relaxed)),
-            pre_peak: f32::from_bits(self.pre_peak.swap(0f32.to_bits(), Ordering::Relaxed)),
-            voices: self.voices.load(Ordering::Relaxed),
-            fundamental: f(&self.fundamental),
-            depth: f(&self.depth),
-            ratio: f(&self.ratio),
-            sample_rate: f(&self.sample_rate),
-            faults: self.faults.load(Ordering::Relaxed),
-            steals: self.steals.load(Ordering::Relaxed),
-            ledger_overflows: self.ledger_overflows.load(Ordering::Relaxed),
-            event_overflows: self.event_overflows.load(Ordering::Relaxed),
-            malformed_events: self.malformed.load(Ordering::Relaxed),
-            note_ends_dropped: self.note_ends_dropped.load(Ordering::Relaxed),
-        };
+        let f = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Acquire));
+        let mut m = Meter::default();
+        for _ in 0..Self::READ_ATTEMPTS {
+            let before = self.guard.load(Ordering::Acquire);
+            m = Meter {
+                peak_l: 0.0,
+                peak_r: 0.0,
+                pre_peak: 0.0,
+                voices: self.voices.load(Ordering::Acquire),
+                fundamental: f(&self.fundamental),
+                depth: f(&self.depth),
+                ratio: f(&self.ratio),
+                sample_rate: f(&self.sample_rate),
+                faults: self.faults.load(Ordering::Acquire),
+                steals: self.steals.load(Ordering::Acquire),
+                ledger_overflows: self.ledger_overflows.load(Ordering::Acquire),
+                event_overflows: self.event_overflows.load(Ordering::Acquire),
+                malformed_events: self.malformed.load(Ordering::Acquire),
+                note_ends_dropped: self.note_ends_dropped.load(Ordering::Acquire),
+            };
+            if before % 2 == 0 && self.guard.load(Ordering::Acquire) == before {
+                break;
+            }
+            std::hint::spin_loop();
+        }
+        m.peak_l = f32::from_bits(self.peak_l.swap(0f32.to_bits(), Ordering::Relaxed));
+        m.peak_r = f32::from_bits(self.peak_r.swap(0f32.to_bits(), Ordering::Relaxed));
+        m.pre_peak = f32::from_bits(self.pre_peak.swap(0f32.to_bits(), Ordering::Relaxed));
         (m, self.seq.load(Ordering::Acquire))
     }
 
@@ -489,6 +516,67 @@ impl SharedMeter {
 
 #[cfg(test)]
 mod tests {
+    /// Everything but the peaks is one block's worth, however the reader
+    /// and the audio thread interleave.
+    #[test]
+    fn a_meter_reading_never_mixes_two_blocks() {
+        use std::sync::atomic::AtomicBool;
+        let meter = Arc::new(SharedMeter::default());
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (meter, stop) = (meter.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut n = 0u32;
+                while !stop.load(Ordering::Relaxed) {
+                    n = n.wrapping_add(1) % 1_000_000;
+                    // Every field carries the same number.
+                    let m = Meter {
+                        peak_l: 0.5,
+                        peak_r: 0.5,
+                        pre_peak: 0.5,
+                        voices: n,
+                        fundamental: n as f32,
+                        depth: n as f32,
+                        ratio: n as f32,
+                        sample_rate: n as f32,
+                        faults: n,
+                        steals: n,
+                        ledger_overflows: n,
+                        event_overflows: n,
+                        malformed_events: n,
+                        note_ends_dropped: n,
+                    };
+                    meter.publish(&m);
+                    // An audio thread publishes once per block, not in a
+                    // tight loop: leave gaps, far shorter than a block.
+                    for _ in 0..200 {
+                        std::hint::spin_loop();
+                    }
+                }
+            })
+        };
+        let mut mixed = 0u32;
+        let mut distinct = std::collections::BTreeSet::new();
+        let started = std::time::Instant::now();
+        while started.elapsed() < std::time::Duration::from_millis(400) {
+            let (m, _) = meter.take();
+            let n = m.voices;
+            distinct.insert(n);
+            let same = m.fundamental == n as f32
+                && m.depth == n as f32
+                && m.ratio == n as f32
+                && m.sample_rate == n as f32
+                && [m.faults, m.steals, m.ledger_overflows, m.event_overflows, m.malformed_events, m.note_ends_dropped]
+                    .iter()
+                    .all(|v| *v == n);
+            mixed += u32::from(!same);
+        }
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert!(distinct.len() > 100, "the two threads did not overlap: {} readings", distinct.len());
+        assert_eq!(mixed, 0, "{mixed} readings mixed two blocks");
+    }
+
     use super::*;
     use std::sync::Arc;
 

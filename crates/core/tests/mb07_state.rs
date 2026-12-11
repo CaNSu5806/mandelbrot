@@ -128,6 +128,9 @@ fn a_rejected_document_leaves_a_running_engine_exactly_as_it_was() {
         (text.replace("\"decay\": 0.62", "\"decay\": -0.0001").into_bytes(), "out of range (below)"),
         (text.replace("\"decay\": 0.62", "\"decay\": NaN").into_bytes(), "non-finite"),
         (text.replace("\"version\": 1", "\"version\": 2").into_bytes(), "future version"),
+        (text.replace("\"version\": 1,", "\"version\": 1.0,").into_bytes(), "version that is not an integer"),
+        (text.replace("\"version\": 1,", "\"version\": 1e0,").into_bytes(), "version in exponent form"),
+        (text.replace("\"version\": 1,", "\"version\": \"1\",").into_bytes(), "version as text"),
         (b"\xEF\xBB\xBF{}".to_vec(), "byte-order mark"),
     ];
     let mut reference = engine(FS, &values);
@@ -165,6 +168,29 @@ fn a_rejected_document_leaves_a_running_engine_exactly_as_it_was() {
     assert!(matches!(PluginState::from_bytes(&bad[4].0), Err(StateError::MissingKey(_))));
     assert!(matches!(PluginState::from_bytes(&bad[5].0), Err(StateError::BadValue(_))));
     assert!(matches!(PluginState::from_bytes(&bad[8].0), Err(StateError::UnsupportedVersion)));
+    for not_an_integer in &bad[9..12] {
+        assert!(matches!(PluginState::from_bytes(&not_an_integer.0), Err(StateError::UnsupportedVersion)), "{}", not_an_integer.1);
+    }
+}
+
+#[test]
+fn a_value_too_small_to_mean_anything_is_stored_as_zero_everywhere() {
+    // 1e-300 is inside every range that includes zero, and it would turn
+    // into subnormal arithmetic in the voices. Documents, automation and
+    // the engine all take it as exactly 0, so they never disagree.
+    let text = String::from_utf8(PluginState::new(ParamValues::default()).to_bytes()).unwrap();
+    let doc = text.replace("\"decay\": 0.55", "\"decay\": 1e-300").replace("\"spread\": 0.5", "\"spread\": -0.0");
+    assert_ne!(doc, text, "the default document changed: adjust the replacements");
+    let state = PluginState::from_bytes(doc.as_bytes()).expect("a tiny value is in range");
+    assert_eq!(state.params.get(P::Decay).to_bits(), 0f64.to_bits());
+    let mut e = engine(FS, &ParamValues::default());
+    e.handle(&mb_core::midi::EventKind::Param { id: P::Decay, plain: 4.0e-31 });
+    assert_eq!(e.values().get(P::Decay).to_bits(), 0f64.to_bits());
+    e.handle(&mb_core::midi::EventKind::Param { id: P::GainDb, plain: -1.0e-200 });
+    assert_eq!(e.values().get(P::GainDb).to_bits(), 0f64.to_bits());
+    // The smallest value that is kept.
+    e.handle(&mb_core::midi::EventKind::Param { id: P::Decay, plain: 1.0e-30 });
+    assert_eq!(e.values().get(P::Decay), 1.0e-30);
 }
 
 #[test]

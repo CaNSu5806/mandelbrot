@@ -9,7 +9,7 @@
 use egui::accesskit::Role;
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
-use mb_core::engine::{Engine, PrepareSpec};
+use mb_core::engine::{Engine, Meter, PrepareSpec};
 use mb_core::midi::{EventBuffer, EventKind};
 use mb_core::params::{ParamId as P, ParamValues, DESCRIPTORS};
 use mb_core::presets::{FACTORY, PHI};
@@ -396,6 +396,11 @@ fn a_full_edit_queue_is_visible_and_breaks_nothing() {
     assert_eq!(values(&h), before);
     assert!(has_text(&h, "not taking edits"), "the user is told");
     assert!(has_text(&h, "edit(s) rejected"), "and the count stays visible");
+    // A preset chosen now is not applied, and the editor does not claim it was.
+    choose_preset(&mut h, "Obsidian Bell");
+    assert_eq!(values(&h), before);
+    assert!(!has_text(&h, "Loaded Obsidian Bell"), "a patch that was refused must not be reported as loaded");
+    assert!(has_text(&h, "Not loaded completely"));
     // When the plugin takes edits again, the editor works again.
     h.state().port.refuse.store(false, Ordering::Relaxed);
     let (from, to) = slider_points(&h, "Decay", 0.2, 0.9);
@@ -606,6 +611,36 @@ fn diagnostics_from_the_engine_are_shown_not_hidden() {
     h.run();
     assert!(has_text(&h, "24 voice(s) stolen"));
     assert!(has_text(&h, "1 malformed event(s) ignored"));
+    // Every counter of the engine has a line (ADR 0002: no silent degradation).
+    let all = Meter { faults: 2, event_overflows: 3, ledger_overflows: 4, note_ends_dropped: 5, ..Meter::default() };
+    h.state().port.meter.as_ref().unwrap().publish(&all);
+    h.run();
+    for line in ["2 internal fault(s)", "3 block(s) carried too many events", "4 note overflow(s)", "5 note end(s) were not collected"] {
+        assert!(has_text(&h, line), "missing: {line}");
+    }
+}
+
+#[test]
+fn a_steady_level_is_shown_as_itself_and_the_ceiling_indicator_follows_the_knee() {
+    // The engine reports the same peaks block after block: the read-out is
+    // that level, not a decayed copy of it, and a pre-ceiling peak just
+    // above the knee (0.85) reads as "active".
+    let mut h = harness(Fixture::new(true));
+    let steady = Meter { peak_l: 0.5, peak_r: 0.25, pre_peak: 0.90, voices: 3, sample_rate: 48_000.0, ..Meter::default() };
+    for _ in 0..12 {
+        h.state().port.meter.as_ref().unwrap().publish(&steady);
+        h.run_steps(1);
+    }
+    assert!(has_text(&h, "L  -6.0 dB"), "0.5 of full scale is -6.0 dB");
+    assert!(has_text(&h, "R -12.0 dB"), "0.25 of full scale is -12.0 dB");
+    assert!(has_text(&h, "Ceiling active"), "0.90 is above the knee");
+    // Just below the knee it is idle.
+    let below = Meter { pre_peak: 0.84, ..steady };
+    for _ in 0..80 {
+        h.state().port.meter.as_ref().unwrap().publish(&below);
+        h.run_steps(1);
+    }
+    assert!(has_text(&h, "Ceiling idle"));
 }
 
 fn temp_dir(tag: &str) -> PathBuf {

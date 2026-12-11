@@ -8,17 +8,24 @@ is INVALID: a compile error is not a detection.
 
     python3 scripts/mutation_check.py [--out docs/verification/mutation.md] [--only NAME]
 
+Before anything is mutated, every guarding test is run once on the unmutated tree and must pass:
+a test that fails anyway would otherwise count as a detection.
+
 The working tree must be clean for the files involved; every file is restored from the copy read
-before the mutation, also on interruption, and the script ends by checking that `git diff` is
-empty for every file it touched.
+before the mutation, also on interruption (SIGINT, SIGTERM, SIGHUP), and the script ends by
+checking that `git diff` is empty for every file it touched. The original of the file being
+mutated is also kept under `target/mutation-backup/` for the duration of the run, so a run that
+was killed outright is repaired by the next start of this script.
 """
 import re
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+BACKUP = ROOT / "target" / "mutation-backup"
 
 CORE = ["-p", "mandelbrot-core"]
 PY = "python"  # marker: run scripts/test_release_scripts.py with the given test names
@@ -72,7 +79,7 @@ MUTATIONS = [
      "crates/core/src/spectrum.rs", "    (cos_turns((1.0 + p) / 8.0), cos_turns((1.0 - p) / 8.0))", "    (cos_turns((1.0 + p) / 8.0), cos_turns((1.0 - p) / 8.0 + 1.0e-4))",
      CORE + ["--test", "mb03_motion_stereo", "spread_zero_is_exact_mono"]),
     ("velocity-level", "velocity does not change the level (MB-03)",
-     "crates/core/src/engine.rs", "vel_amp: (1.0 - sens + sens * v) as f32,", "vel_amp: (1.0 + 0.0 * (sens + v)) as f32,",
+     "crates/core/src/engine.rs", "vel_amp: quiet((1.0 - sens + sens * v) as f32),", "vel_amp: quiet((1.0 + 0.0 * (sens + v)) as f32),",
      CORE + ["--test", "mb03_motion_stereo", "velocity_raises_level"]),
     ("depth-lfo", "the depth LFO has no effect (MB-03)",
      "crates/core/src/engine.rs", "self.depth + self.depth_amount * (TAU * self.depth_lfo).sin()", "self.depth + 0.0 * self.depth_amount * (TAU * self.depth_lfo).sin()",
@@ -154,10 +161,10 @@ MUTATIONS = [
      "crates/core/src/state.rs", 'let id = ParamId::from_key(key).ok_or_else(|| StateError::UnknownKey(format!("params.{key}")))?;', "let Some(id) = ParamId::from_key(key) else { continue };",
      CORE + ["--lib", "rejects_missing_unknown_and_out_of_range"]),
     ("state-clamps", "out-of-range state values are clamped instead of rejected (MB-07)",
-     "crates/core/src/state.rs", "J::Num(n) if id.desc().is_valid_plain(*n) => values[id.index()] = *n,", "J::Num(n) if n.is_finite() => values[id.index()] = n.clamp(id.desc().min, id.desc().max),",
+     "crates/core/src/state.rs", "J::Num(n) | J::Int(n) if id.desc().is_valid_plain(*n) => values[id.index()] = crate::params::flush_tiny(*n),", "J::Num(n) | J::Int(n) if n.is_finite() => values[id.index()] = n.clamp(id.desc().min, id.desc().max),",
      CORE + ["--lib", "rejects_missing_unknown_and_out_of_range"]),
     ("state-version", "the state loader accepts any version (MB-07)",
-     "crates/core/src/state.rs", "Some(J::Num(v)) if *v == STATE_VERSION as f64 => {}", "Some(J::Num(_)) => {}",
+     "crates/core/src/state.rs", "        Some(J::Int(v)) if *v == STATE_VERSION as f64 => {}\n        _ => return Err(StateError::UnsupportedVersion),", "        Some(J::Int(_)) => {}\n        _ => return Err(StateError::UnsupportedVersion),",
      CORE + ["--lib", "rejects_wrong_identity"]),
     ("state-size", "the 64 KiB limit is not enforced (MB-07)",
      "crates/core/src/state.rs", "    if bytes.len() > MAX_STATE_BYTES {\n        return Err(StateError::TooLarge(bytes.len()));", "    if bytes.len() > 1000 * MAX_STATE_BYTES {\n        return Err(StateError::TooLarge(bytes.len()));",
@@ -169,7 +176,7 @@ MUTATIONS = [
      "crates/core/src/params.rs", "pub const FIRST_ID: u32 = 100;", "pub const FIRST_ID: u32 = 101;",
      CORE + ["--lib", "stable_schema_snapshot"]),
     ("restore-epoch", "an editor edit older than a state restore is applied on top of it (MB-07)",
-     "crates/clap/src/lib.rs", "EditKind::Value if age == EditAge::Stale => {}", "EditKind::Value if age == EditAge::Stale && e.epoch > 200 => {}",
+     "crates/clap/src/lib.rs", "                if age == EditAge::Stale {", "                if age == EditAge::Stale && e.epoch > 200 {",
      ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "an_edit_queued_before_a_restore"]),
     ("backlog-gesture-pair", "a gesture's End has no reserved slot in the edit backlog (MB-07)",
      "crates/core/src/rt.rs", "if self.open[i] || used + 2 > self.capacity {", "if self.open[i] || used + 1 > self.capacity {",
@@ -239,14 +246,14 @@ MUTATIONS = [
      "xtask/src/package.rs", '        if rel != "SHA256SUMS" && !expected.contains(&rel) {', '        if rel != "SHA256SUMS" && !expected.contains(&rel) && rel.is_empty() {',
      ["-p", "xtask", "verification_fails_closed"]),
     ("install-overwrite", "install replaces an installed plugin without --force (MB-13)",
-     "xtask/src/package.rs", "        if existing.exists() && !force {", "        if existing.exists() && !force && force {",
+     "xtask/src/package.rs", "        if present(existing) && !force {", "        if present(existing) && !force && force {",
      ["-p", "xtask", "install_goes_only_where_told"]),
     ("preset-distance", "two factory presets may measure the same (MB-12)",
      "xtask/src/listen.rs", "pub const MIN_PRESET_DISTANCE_DB: f64 = 3.0;", "pub const MIN_PRESET_DISTANCE_DB: f64 = 300.0;",
      ["-p", "xtask", "every_factory_preset_renders"]),
     # ---- MB-15: release guards ----------------------------------------------------------
     ("release-stale-ci", "a green CI run for another commit lets a release through (MB-15)",
-     "scripts/release/check_ci.py", 'mine = [r for r in runs if isinstance(r, dict) and r.get("headSha") == sha]', "mine = [r for r in runs if isinstance(r, dict)]",
+     "scripts/release/check_ci.py", 'for_commit = [r for r in runs if isinstance(r, dict) and r.get("headSha") == sha]', "for_commit = [r for r in runs if isinstance(r, dict)]",
      [PY, "CheckCi"]),
     ("release-newest-ci", "an older green CI run outweighs a newer failed one (MB-15)",
      "scripts/release/check_ci.py", 'if conclusion != "success":', 'if conclusion != "success" and len(mine) == 1:',
@@ -287,6 +294,69 @@ MUTATIONS = [
     ("ci-unpinned-action", "a workflow uses an action by tag instead of by commit (MB-15)",
      ".github/workflows/ci.yml", "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n      - name: System packages", "      - uses: actions/checkout@v7\n      - name: System packages",
      [PY, "Workflows"]),
+    # ---- review of 2026-12-11: behaviour added after the adversarial review --------------
+    ("denormal-floor", "amplitudes far below audibility are kept, as subnormal numbers (MB-06)",
+     "crates/core/src/voice.rs", "pub const QUIET: f32 = 1.0e-20;", "pub const QUIET: f32 = 0.0;",
+     CORE + ["--test", "mb06_realtime", "a_weight_that_glides_to_nothing"]),
+    ("tiny-values-kept", "a parameter value of 1e-300 is not taken as zero (MB-06, MB-07)",
+     "crates/core/src/params.rs", "    if v.abs() < TINY {", "    if v.abs() < 0.0 {",
+     CORE + ["--test", "mb07_state", "a_value_too_small_to_mean_anything"]),
+    ("overflow-forgets-note-ends", "an overflowing block ends voices without telling the host (MB-04, MB-05)",
+     "crates/core/src/engine.rs", "        self.bank.panic();\n        self.clear_bends();", "        self.bank.reset();\n        self.clear_bends();",
+     CORE + ["--test", "mb05_timing", "an_overflowing_block_fails_closed"]),
+    ("core-malformed-uncounted", "the engine does not check the events it is handed (MB-05)",
+     "crates/core/src/engine.rs", "        if !kind.is_well_formed() {", "        if false && !kind.is_well_formed() {",
+     CORE + ["--test", "mb05_timing", "malformed_and_out_of_range_events"]),
+    ("state-version-float", "a state whose version is 1.0 is accepted (MB-07)",
+     "crates/core/src/state.rs", "        Some(J::Int(v)) if *v == STATE_VERSION as f64 => {}", "        Some(J::Int(v) | J::Num(v)) if *v == STATE_VERSION as f64 => {}",
+     CORE + ["--test", "mb07_state", "a_rejected_document_leaves_a_running_engine"]),
+    ("meter-mixed-snapshot", "a meter reading may mix two blocks (MB-08)",
+     "crates/core/src/rt.rs", "            if before % 2 == 0 && self.guard.load(Ordering::Acquire) == before {", "            if before == before {",
+     CORE + ["--lib", "a_meter_reading_never_mixes_two_blocks"]),
+    ("clap-gesture-dropped", "a gesture event the host's queue refuses is dropped (MB-07, MB-09)",
+     "crates/clap/src/lib.rs", "                if pushed.is_err() {\n                    break;\n                }\n                let _ = core.queue.pop();\n            }\n            EditKind::Value => {",
+     "                let _ = pushed;\n                let _ = core.queue.pop();\n            }\n            EditKind::Value => {",
+     ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_full_host_output_queue"]),
+    ("clap-restore-not-republished", "automation published after a restore was posted survives it in the host's read-back (MB-07)",
+     "crates/clap/src/lib.rs", "        core.params.set_all(engine.values());\n", "",
+     ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_value_the_audio_thread_published"]),
+    ("clap-refused-edit-published", "an edit the full backlog refused is still what the host reads back (MB-07)",
+     "crates/clap/src/lib.rs", "                self.0.params.set(id, previous);", "                let _ = previous;",
+     ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_value_the_full_backlog_refuses"]),
+    ("vst3-close-order", "closing the view during a drag ends the gesture from the editor's thread (MB-10, Linux, needs a display)",
+     "crates/vst3/src/lib.rs", "        let slot = lock(&self.window).take();\n        if let Some(WindowSlot(w)) = slot {\n            w.close();\n        }\n        self.stop_timer();\n",
+     "        self.stop_timer();\n        let slot = lock(&self.window).take();\n        if let Some(WindowSlot(w)) = slot {\n            w.close();\n        }\n",
+     ["-p", "mandelbrot-vst3", "--test", "mb10_vst3_gui"]),
+    ("vst3-units-doubled", "VST3 reports a unit next to a text that already carries it (MB-10)",
+     "crates/vst3/src/lib.rs", '            // twice or contradict it.\n            copy_wstring("", &mut info.units);', '            // twice or contradict it.\n            copy_wstring(d.unit_label(), &mut info.units);',
+     ["-p", "mandelbrot-vst3", "--test", "mb10_vst3_abi", "parameters_are_the_schema"]),
+    ("editor-meter-under-reads", "the meters show 0.93 of the real peak (MB-08)",
+     "crates/editor/src/ui.rs", "            self.hold_pre = self.hold_pre.max(m.pre_peak);", "            self.hold_pre = self.hold_pre.max(m.pre_peak) * 0.93;",
+     ["-p", "mandelbrot-editor", "--test", "mb08_editor", "a_steady_level_is_shown_as_itself"]),
+    ("editor-loaded-status-lies", "a preset the plugin refused is reported as loaded (MB-08)",
+     "crates/editor/src/ui.rs", "        self.status = if refused == 0 { loaded } else {", "        self.status = if refused < 99 { loaded } else {",
+     ["-p", "mandelbrot-editor", "--test", "mb08_editor", "a_full_edit_queue_is_visible"]),
+    ("editor-note-ends-hidden", "dropped note ends are counted but not shown (MB-08)",
+     "crates/editor/src/ui.rs", "            if m.note_ends_dropped > 0 {", "            if m.note_ends_dropped > u32::MAX - 1 {",
+     ["-p", "mandelbrot-editor", "--test", "mb08_editor", "diagnostics_from_the_engine"]),
+    ("install-through-dangling-link", "install writes through a link that points nowhere (MB-13)",
+     "xtask/src/package.rs", "    path.symlink_metadata().is_ok()", "    path.exists()",
+     ["-p", "xtask", "install_never_writes_through_a_link"]),
+    ("abi-smoke-version", "the version a CLAP binary reports is not compared (MB-13; needs a built package)",
+     "xtask/src/abi.rs", "    if reported != [version] {", "    if reported.is_empty() {",
+     [PY, "--package", "PackageExpectations"]),
+    ("pins-loose-accepted", "a dependency without an exact pin passes the audit (MB-15)",
+     "scripts/check_pins.py", '            if not EXACT.match(dep.get("req", "")):', "            if False:",
+     [PY, "Pins"]),
+    ("release-pr-run-counts", "a green pull-request run counts as CI for the commit (MB-15)",
+     "scripts/release/check_ci.py", '    mine = [r for r in for_commit if r.get("event") == "push"]', "    mine = for_commit",
+     [PY, "CheckCi"]),
+    ("ci-windows-loses-a-gate-step", "the Windows job stops checking that every test target ran (MB-15)",
+     ".github/workflows/ci.yml", "        run: python scripts/check_test_inventory.py test.log", "        run: echo skipped",
+     [PY, "Workflows"]),
+    ("ci-unit-tests-not-inventoried", "a package's unit tests can be filtered out unnoticed (MB-15)",
+     "scripts/check_test_inventory.py", '            targets.append(f"unit:{crate_name(member)}")', "            pass",
+     [PY, "Inventory"]),
 ]
 
 
@@ -309,17 +379,61 @@ def run_test(args):
     return p.returncode, ran, built, failed
 
 
+def repair_interrupted_run():
+    """Puts back a file that a killed run left mutated (its original is in the backup folder)."""
+    if not BACKUP.is_dir():
+        return
+    for saved in sorted(p for p in BACKUP.rglob("*") if p.is_file()):
+        rel = saved.relative_to(BACKUP)
+        (ROOT / rel).write_bytes(saved.read_bytes())
+        saved.unlink()
+        print(f"restored {rel} from an interrupted run", flush=True)
+
+
+def baseline(args, cache):
+    """Runs a guarding test on the unmutated tree, once per command. Returns '' if it passes."""
+    key = tuple(args)
+    if key not in cache:
+        if args[0] == PY:
+            p = subprocess.run([sys.executable, "scripts/test_release_scripts.py"] + args[1:], cwd=ROOT, capture_output=True, text=True)
+            out = p.stdout + p.stderr
+            ran = re.search(r"^Ran (\d+) tests?", out, re.M)
+            passed = p.returncode == 0 and ran is not None and int(ran.group(1)) > 0
+        else:
+            p = subprocess.run(["cargo", "test", "--locked"] + args, cwd=ROOT, capture_output=True, text=True)
+            out = p.stdout + p.stderr
+            counts = [int(n) for n in re.findall(r"test result: ok\. (\d+) passed", out)]
+            passed = p.returncode == 0 and sum(counts) > 0
+        cache[key] = "" if passed else "the guarding test does not pass (or runs nothing) without the mutation"
+    return cache[key]
+
+
 def main():
     only = None
     out_path = None
     argv = sys.argv[1:]
     if "--only" in argv:
         only = argv[argv.index("--only") + 1]
+        if only not in {m[0] for m in MUTATIONS}:
+            print(f"--only {only}: no mutation has that name", file=sys.stderr)
+            sys.exit(2)
     if "--out" in argv:
+        if only:
+            print("--out records a complete run: it cannot be combined with --only", file=sys.stderr)
+            sys.exit(2)
         out_path = ROOT / argv[argv.index("--out") + 1]
+
+    def interrupted(signum, _frame):
+        raise KeyboardInterrupt(f"signal {signum}")
+
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), interrupted)
+    repair_interrupted_run()
     rows = []
     ok = True
     touched = set()
+    baselines = {}
 
     def modified():
         """Tracked files that differ from HEAD."""
@@ -339,13 +453,23 @@ def main():
             ok = False
             print(f"{name}: pattern found {count} times", flush=True)
             continue
+        broken = baseline(args, baselines)
+        if broken:
+            rows.append((name, what, shown, f"INVALID ({broken})", ""))
+            ok = False
+            print(f"{name}: {broken}", flush=True)
+            continue
         touched.add(rel)
         t0 = time.time()
+        saved = BACKUP / rel
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        saved.write_text(original)
         try:
             path.write_text(original.replace(old, new))
             code, ran, built, failed = run_test(args)
         finally:
             path.write_text(original)
+            saved.unlink()
         if path.read_text() != original:
             print(f"{name}: {rel} was not restored", flush=True)
             sys.exit(2)
@@ -380,7 +504,8 @@ def main():
         f"Produced by `python3 scripts/mutation_check.py --out docs/verification/mutation.md` at commit `{head}`.",
         "Each row breaks one place in production code (the engine, an adapter, the editor, a tool, a release script or a",
         "workflow), runs the guarding test, and restores the file. KILLED means that test failed, as it must; the last",
-        "column names the test that failed. A mutant that does not build would be INVALID, never KILLED.",
+        "column names the test that failed. Every guarding test passed on the unmutated tree first. A mutant that does",
+        "not build would be INVALID, never KILLED.",
         "",
         "| Mutation | Behaviour removed | Test | Result | Failing test |",
         "|---|---|---|---|---|",

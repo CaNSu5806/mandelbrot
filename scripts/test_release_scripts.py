@@ -22,6 +22,7 @@ REL = ROOT / "scripts" / "release"
 sys.path.insert(0, str(REL))
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_ci  # noqa: E402
+import check_pins  # noqa: E402
 import check_test_inventory  # noqa: E402
 import verify_lock  # noqa: E402
 
@@ -166,8 +167,8 @@ SHA_A = "a" * 40
 SHA_B = "b" * 40
 
 
-def run(sha, status="completed", conclusion="success", created="2026-12-11T10:00:00Z", ident=1):
-    return {"databaseId": ident, "headSha": sha, "status": status, "conclusion": conclusion, "createdAt": created, "event": "push"}
+def run(sha, status="completed", conclusion="success", created="2026-12-11T10:00:00Z", ident=1, event="push"):
+    return {"databaseId": ident, "headSha": sha, "status": status, "conclusion": conclusion, "createdAt": created, "event": event}
 
 
 class CheckCi(unittest.TestCase):
@@ -203,6 +204,23 @@ class CheckCi(unittest.TestCase):
         for status, conclusion in cases:
             self.assertFalse(check_ci.decide([run(SHA_A, status, conclusion)], SHA_A)[0], (status, conclusion))
 
+    def test_only_a_run_on_a_push_counts(self):
+        # A pull-request run is filed under the branch's head commit but tested the merge with
+        # the base branch: not the tree a tag on that commit releases.
+        for event in ("pull_request", "pull_request_target", "workflow_dispatch", "schedule", None):
+            ok, msg = check_ci.decide([run(SHA_A, event=event)], SHA_A)
+            self.assertFalse(ok, f"a green {event} run was accepted")
+            self.assertIn("push", msg)
+        # A green pull-request run does not rescue a failed push run, nor hide a green one.
+        red_push = run(SHA_A, "completed", "failure", created="2026-12-11T10:00:00Z", ident=1)
+        green_pr = run(SHA_A, created="2026-12-11T11:00:00Z", ident=2, event="pull_request")
+        self.assertFalse(check_ci.decide([red_push, green_pr], SHA_A)[0])
+        red_pr = run(SHA_A, "completed", "failure", created="2026-12-11T11:00:00Z", ident=2, event="pull_request")
+        self.assertTrue(check_ci.decide([run(SHA_A), red_pr], SHA_A)[0])
+        # A run list without the event field cannot be judged.
+        bare = {k: v for k, v in run(SHA_A).items() if k != "event"}
+        self.assertFalse(check_ci.decide([bare], SHA_A)[0])
+
     def test_the_newest_run_decides(self):
         old_green = run(SHA_A, created="2026-12-11T10:00:00Z", ident=1)
         new_red = run(SHA_A, "completed", "failure", created="2026-12-11T11:00:00Z", ident=2)
@@ -223,6 +241,59 @@ class CheckCi(unittest.TestCase):
         self.assertEqual(call("", "--sha", SHA_A), 1)
         self.assertEqual(call(json.dumps([run(SHA_A)]), "--sha", "abc"), 2)
         self.assertEqual(call(json.dumps([run(SHA_A)])), 2)
+
+
+CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
+
+
+def metadata(deps, extra_packages=()):
+    """`cargo metadata` output of a one-member workspace with the given dependencies."""
+    member = {"name": "mandelbrot-core", "version": "0.1.0", "id": "path+file:///ws/crates/core#0.1.0", "source": None, "dependencies": list(deps)}
+    serde = {"name": "serde", "version": "1.0.230", "id": f"{CRATES_IO}#serde@1.0.230", "source": CRATES_IO, "dependencies": []}
+    return {"packages": [member, serde, *extra_packages], "workspace_members": [member["id"]]}
+
+
+def dep(name="serde", req="=1.0.230", source=CRATES_IO, **more):
+    return {"name": name, "req": req, "source": source, "kind": None, **more}
+
+
+class Pins(unittest.TestCase):
+    def test_exact_crates_io_pins_and_workspace_paths_pass(self):
+        ok = metadata([dep(), dep("mb-editor", "*", None, path="/ws/crates/editor"), dep("x11rb", "=0.14.0", kind="dev", target="cfg(unix)")])
+        self.assertEqual(check_pins.check(ok), [])
+        self.assertEqual(check_pins.check(metadata([dep(req="=1.0.0-rc.1")])), [], "an exact pre-release is exact")
+
+    def test_every_loose_requirement_is_refused(self):
+        for req in ("1.0.230", "^1.0.230", "~1.0", "*", ">=1", "=1.0", "=1", "1", "", "=1.0.230, <2", ">=1.0.230, =1.0.230"):
+            problems = check_pins.check(metadata([dep(req=req)]))
+            self.assertEqual(len(problems), 1, f"`{req}` was accepted")
+            self.assertIn("not an exact pin", problems[0])
+
+    def test_git_other_registries_and_outside_paths_are_refused(self):
+        git = "git+https://github.com/example/serde?rev=abc#abc"
+        self.assertTrue(check_pins.check(metadata([dep(source=git)])), "a Git dependency")
+        self.assertTrue(check_pins.check(metadata([dep(source="registry+https://example.invalid/index")])), "another registry")
+        transitive = {"name": "evil", "version": "1.0.0", "id": f"{git}#evil@1.0.0", "source": git, "dependencies": []}
+        problems = check_pins.check(metadata([dep()], [transitive]))
+        self.assertEqual(len(problems), 1, "a Git source anywhere in the resolved graph")
+        outside = {"name": "local", "version": "1.0.0", "id": "path+file:///elsewhere#1.0.0", "source": None, "dependencies": []}
+        self.assertTrue(check_pins.check(metadata([dep()], [outside])), "a path package that is not a workspace member")
+
+    def test_input_that_is_not_metadata_is_an_error_not_a_pass(self):
+        def call(stdin):
+            return subprocess.run([sys.executable, str(ROOT / "scripts" / "check_pins.py")], input=stdin, capture_output=True, text=True).returncode
+
+        self.assertEqual(call(json.dumps(metadata([dep()]))), 0)
+        self.assertEqual(call(json.dumps(metadata([dep(req="1")]))), 1)
+        self.assertEqual(call(""), 2)
+        self.assertEqual(call("{}"), 2)
+        self.assertEqual(call(json.dumps({"packages": [], "workspace_members": []})), 1, "an empty workspace proves nothing")
+
+    def test_the_real_workspace_passes(self):
+        # The check CI runs, on this repository (the step that used to match `resolver = "2"`).
+        resolved = subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(resolved.returncode, 0, resolved.stderr)
+        self.assertEqual(check_pins.check(json.loads(resolved.stdout)), [])
 
 
 LOCK = """# This file is automatically @generated by Cargo.
@@ -366,10 +437,13 @@ class StampVersion(unittest.TestCase):
 
 class Inventory(unittest.TestCase):
     def log(self, targets, failed=None, empty=None):
-        lines = ["     Running unittests src/lib.rs (target/debug/deps/mb_core-1)", "test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"]
+        lines = []
         for t in targets:
-            name = t.replace("/", "\\") if "\\" in str(failed) else t
-            lines.append(f"     Running {name} (target/debug/deps/x)")
+            if t.startswith("unit:"):
+                source = "main" if t == "unit:xtask" else "lib"
+                lines.append(f"     Running unittests src/{source}.rs (target/debug/deps/{t[5:]}-0123456789abcdef)")
+            else:
+                lines.append(f"     Running {t} (target/debug/deps/x)")
             if t == failed:
                 lines.append("test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out")
             elif t == empty:
@@ -383,6 +457,19 @@ class Inventory(unittest.TestCase):
         for name in ("mb01_spectral_math", "mb06_realtime", "mb07_state", "mb08_editor", "mb09_clap_abi", "mb09_clap_gui", "mb10_vst3_abi", "mb10_vst3_gui"):
             self.assertIn(f"tests/{name}.rs", expected)
         self.assertNotIn("tests/mod.rs", expected, "tests/common/mod.rs is a module, not a target")
+
+    def test_unit_tests_are_test_targets_too(self):
+        units = check_test_inventory.expected_unit_targets()
+        self.assertEqual(units, ["unit:mb_core", "unit:mb_editor", "unit:mandelbrot_vst3", "unit:xtask"], "members whose sources have tests")
+        expected = check_test_inventory.expected_targets() + units
+        self.assertEqual(check_test_inventory.check(self.log(expected), expected)[0], [])
+        # `cargo test --workspace --exclude xtask`, or `-p mandelbrot-core`: the package tests are gone.
+        without = [t for t in expected if t != "unit:xtask"]
+        self.assertEqual(check_test_inventory.check(self.log(without), expected)[0], ["unit:xtask did not run"])
+        self.assertEqual(check_test_inventory.check(self.log(expected, empty="unit:mb_core"), expected)[0], ["unit:mb_core ran no tests"])
+        # The executable's name on Windows.
+        windows = self.log(expected).replace("/", "\\").replace("0123456789abcdef)", "0123456789abcdef.exe)")
+        self.assertEqual(check_test_inventory.check(windows, expected)[0], [])
 
     def test_a_complete_log_passes_and_gaps_fail(self):
         expected = check_test_inventory.expected_targets()
@@ -415,47 +502,78 @@ class Workflows(unittest.TestCase):
             for u in uses:
                 self.assertRegex(u, r"^[\w.-]+/[\w.-]+@[0-9a-f]{40}$", f"{name}: `{u}` is not pinned to a commit SHA")
 
+    @staticmethod
+    def jobs(text):
+        """Splits a workflow into {job name: its text}."""
+        import re
+
+        body = text[text.index("\njobs:\n") + len("\njobs:\n"):]
+        parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):\n", body)
+        return dict(zip(parts[1::2], parts[2::2]))
+
     def test_permissions_are_read_only_except_for_publishing(self):
+        import re
+
         self.assertIn("permissions:\n  contents: read", self.ci)
-        self.assertNotIn("contents: write", self.ci)
         self.assertIn("permissions:\n  contents: read", self.release)
-        self.assertEqual(self.release.count("contents: write"), 1, "exactly one job may write")
-        publish = self.release[self.release.index("  publish:"):]
-        self.assertIn("contents: write", publish)
-        self.assertIn("if: needs.version.outputs.dry_run != 'true'", publish, "a dry run never reaches the publishing job")
-        self.assertIn("needs: [version, build]", publish)
+        for name, text in (("ci.yml", self.ci), ("release.yml", self.release)):
+            self.assertNotIn("write-all", text, name)
+        # Every permission that is granted for writing, whatever its scope.
+        written = lambda text: re.findall(r"(?m)^\s*([a-z-]+):\s*write\b", text)  # noqa: E731
+        self.assertEqual(written(self.ci), [], "CI never writes")
+        self.assertEqual(written(self.release), ["contents"], "exactly one job may write, and only contents")
+        jobs = self.jobs(self.release)
+        self.assertEqual(sorted(jobs), ["build", "publish", "version"])
+        self.assertEqual(written(jobs["publish"]), ["contents"])
+        self.assertIn("if: needs.version.outputs.dry_run != 'true'", jobs["publish"], "a dry run never reaches the publishing job")
+        self.assertIn("needs: [version, build]", jobs["publish"])
 
     def test_release_uses_the_tested_scripts_and_never_persists_credentials(self):
         for script in ("resolve_version.sh", "check_ci.py", "stamp_version.sh", "archive.sh", "notes.sh"):
             self.assertIn(f"scripts/release/{script}", self.release, f"release.yml does not run {script}")
-        self.assertIn("persist-credentials: false", self.release)
+        checkouts = self.release.count("uses: actions/checkout@")
+        self.assertEqual(checkouts, 3)
+        self.assertEqual(self.release.count("persist-credentials: false"), checkouts, "every checkout of the release drops its credentials")
         self.assertNotIn("secrets.PAT", self.release)
         self.assertNotRegex(self.release, r"git push|git commit", "a release never commits or pushes from the workflow")
         self.assertIn("cancel-in-progress: false", self.release)
         self.assertIn("fail-fast: true", self.release)
         self.assertNotIn("schedule:", self.release)
         self.assertNotIn("branches:", self.release, "no publication on branch pushes")
+        self.assertIn("--json databaseId,headSha,status,conclusion,createdAt,event", self.release, "check_ci.py needs the event of each run")
 
     def test_ci_runs_the_full_gate_on_both_systems_without_a_hard_coded_version(self):
-        for needle in (
-            "ubuntu-22.04",
-            "windows-2022",
-            "cargo fmt --all -- --check",
-            "cargo clippy --workspace --all-targets --locked -- -D warnings",
-            "cargo test --workspace --locked --no-fail-fast",
-            "cargo build --workspace --release --locked",
-            "cargo xtask package",
-            "cargo xtask abi-smoke --package",
-            "scripts/check_test_inventory.py",
-            "scripts/test_release_scripts.py",
-            "cargo deny check licenses sources",
-            'MB_REQUIRE_DISPLAY: "1"',
-            "cancel-in-progress: true",
-        ):
-            self.assertIn(needle, self.ci, f"ci.yml lost `{needle}`")
-        self.assertEqual(self.ci.count("cargo test --workspace --locked --no-fail-fast"), 2, "the whole suite on Ubuntu and on Windows, no subset")
-        self.assertNotIn("--test '", self.ci, "no test name patterns: every target runs")
+        jobs = self.jobs(self.ci)
+        self.assertEqual(sorted(jobs), ["audit", "linux", "windows"])
+        self.assertIn("ubuntu-22.04", jobs["linux"])
+        self.assertIn("windows-2022", jobs["windows"])
+        # Each system runs every step of the gate itself: once in the file is not enough.
+        for system in ("linux", "windows"):
+            for needle in (
+                "cargo fmt --all -- --check",
+                "cargo clippy --workspace --all-targets --locked -- -D warnings",
+                "cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log",
+                "scripts/check_test_inventory.py test.log",
+                "cargo build --workspace --release --locked",
+                "cargo xtask package",
+                'cargo xtask abi-smoke --package "dist/$PACKAGE" --expect-version "$VERSION"',
+                "scripts/test_release_scripts.py --package",
+                'MB_REQUIRE_DISPLAY: "1"',
+            ):
+                self.assertIn(needle, jobs[system], f"the {system} job lost `{needle}`")
+        for needle in ("cargo deny check licenses sources", "cargo about generate about.hbs", "scripts/check_pins.py"):
+            self.assertIn(needle, jobs["audit"], f"the audit job lost `{needle}`")
+        self.assertIn("cancel-in-progress: true", self.ci)
+        # No subset of the suite: a `cargo test` line is the whole workspace, or the build of it.
+        whole = ("cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log", "cargo test --workspace --locked --no-run")
+        for line in self.ci.splitlines():
+            command = line.strip()
+            if command.startswith("#") or "cargo test" not in command:
+                continue
+            command = command.removeprefix("run: ").removeprefix("xvfb-run -a ")
+            self.assertIn(command, whole, f"ci.yml runs a subset of the tests: `{line.strip()}`")
         for text in (self.ci, self.release):
+            self.assertNotIn("continue-on-error", text, "a step that may fail without failing the job")
             self.assertNotRegex(text, r"mandelbrot-0\.\d+\.\d+", "a package path with a hard-coded version")
         # The software OpenGL used for the Windows embedding tests is pinned by hash and never packaged.
         self.assertRegex(self.ci, r"\$sha = \"[0-9a-f]{64}\"")
@@ -476,7 +594,8 @@ class PackageExpectations(unittest.TestCase):
         cls.version = version
         cls.package = ROOT / "dist" / f"mandelbrot-{version}-{platform}-x86_64"
         if not cls.package.is_dir():
-            raise unittest.SkipTest(f"{cls.package} does not exist (run `cargo xtask package` first)")
+            # Asked for with `--package`: a missing package is a failure, never a skip.
+            raise AssertionError(f"{cls.package} does not exist (run `cargo xtask package` first)")
 
     def smoke(self, package, version):
         return subprocess.run(["cargo", "xtask", "abi-smoke", "--package", str(package), "--expect-version", version], cwd=ROOT, capture_output=True, text=True)
@@ -487,6 +606,24 @@ class PackageExpectations(unittest.TestCase):
         self.assertIn("ABI smoke test passed", good.stdout)
         wrong = self.smoke(self.package, "9.9.9")
         self.assertNotEqual(wrong.returncode, 0, "a package of another version must not pass")
+
+    def test_the_version_the_binaries_report_is_checked_not_only_the_folder_name(self):
+        # Without `--package` there is no folder name to compare: only what each plugin says about itself.
+        def files(version):
+            command = ["cargo", "xtask", "abi-smoke", "--clap", str(self.package / "Mandelbrot.clap"), "--vst3", str(self.package / "Mandelbrot.vst3"), "--expect-version", version]
+            return subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+
+        good = files(self.version)
+        self.assertEqual(good.returncode, 0, good.stdout + good.stderr)
+        wrong = files("9.9.9")
+        self.assertNotEqual(wrong.returncode, 0, "binaries of another version passed")
+        self.assertIn("reports version", wrong.stdout + wrong.stderr)
+        self.assertIn("expected 9.9.9", wrong.stdout + wrong.stderr)
+        # Each format on its own, so neither check hides behind the other.
+        for flag, name in (("--clap", "Mandelbrot.clap"), ("--vst3", "Mandelbrot.vst3")):
+            one = subprocess.run(["cargo", "xtask", "abi-smoke", flag, str(self.package / name), "--expect-version", "9.9.9"], cwd=ROOT, capture_output=True, text=True)
+            self.assertNotEqual(one.returncode, 0, f"{name} of another version passed")
+            self.assertIn("reports version", one.stdout + one.stderr, name)
 
     def test_tampered_copies_fail(self):
         with tempfile.TemporaryDirectory() as d:

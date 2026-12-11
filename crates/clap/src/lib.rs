@@ -91,6 +91,20 @@ pub struct Core {
     enqueue_blocks: AtomicU32,
     /// Editor edits rejected because the backlog was full.
     rejected: AtomicU64,
+    /// The release tail in samples, or [`TAIL_INFINITE`] while a key or the
+    /// pedal holds a note. Written by the audio thread after every block;
+    /// read by `clap_plugin_tail.get` on whichever thread the host uses.
+    tail: AtomicU64,
+}
+
+/// [`Core::tail`] while notes are held.
+const TAIL_INFINITE: u64 = u64::MAX;
+
+fn tail_word(tail: Tail) -> u64 {
+    match tail {
+        Tail::Infinite => TAIL_INFINITE,
+        Tail::Samples(n) => n.min(TAIL_INFINITE - 1),
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -124,6 +138,7 @@ impl Core {
             restores: AtomicU32::new(0),
             enqueue_blocks: AtomicU32::new(u32::MAX),
             rejected: AtomicU64::new(0),
+            tail: AtomicU64::new(0),
         }
     }
 
@@ -148,6 +163,13 @@ impl Core {
     /// Queues an editor event for the audio thread, in order. Returns what
     /// the bounded backlog did with it.
     fn enqueue(&self, event: EditEvent) -> Pushed {
+        let pushed = self.queue_only(event);
+        self.wake_if_stalled();
+        pushed
+    }
+
+    /// The queueing half of [`enqueue`](Self::enqueue): never calls the host.
+    fn queue_only(&self, event: EditEvent) -> Pushed {
         let mut backlog = lock(&self.backlog);
         backlog.pump(&self.queue);
         let pushed = backlog.push(event);
@@ -156,6 +178,12 @@ impl Core {
         if pushed == Pushed::Rejected {
             self.rejected.fetch_add(1, Ordering::Relaxed);
         }
+        pushed
+    }
+
+    /// The other half: asks the host to flush if nobody is going to take
+    /// the queued edits otherwise.
+    fn wake_if_stalled(&self) {
         // If audio is not running the host has to be asked to flush: when the
         // plugin is inactive, and also when it is active but the host is not
         // calling `process`, which shows as two edits with no audio block in
@@ -165,7 +193,6 @@ impl Core {
         if stalled || !self.active.load(Ordering::Relaxed) {
             self.wake_main_thread();
         }
-        pushed
     }
 
     /// The generation tag for edits made now.
@@ -217,6 +244,12 @@ pub fn apply_restore(core: &Core, engine: &mut Engine, seen: &mut u32, epoch: &m
     if let Some((values, restores)) = core.mailbox.take(seen) {
         engine.restore(&values);
         *epoch = edit_epoch(restores);
+        // The audio thread may have published automation of the previous
+        // patch after the main thread published the restored one (the two
+        // are not ordered). From here on the store holds what the engine
+        // holds; edits made after the restore are still queued and are
+        // written back as they are applied.
+        core.params.set_all(engine.values());
     }
 }
 
@@ -232,16 +265,26 @@ impl HostPort for Port {
     }
     fn set(&self, id: ParamId, plain: f64) {
         let Some(plain) = id.desc().sanitize_plain(plain) else { return };
-        // The generation is read before the value is published: a restore
-        // that lands in between is newer than this edit in both places (the
-        // audio thread drops the stale value; `drain_editor` writes back
-        // what it really applies).
-        let epoch = self.0.epoch();
-        if self.0.enqueue(EditEvent { kind: EditKind::Value, id, value: plain, epoch }) != Pushed::Rejected && epoch == self.0.epoch() {
-            // Visible to `get_value` and state saving at once, even if the
-            // host is not processing.
+        {
+            // Serialized with state loading (`post_restore` holds the same
+            // lock; neither is the audio thread): an edit is made wholly
+            // before a restore, which then replaces it in the store and
+            // makes it stale in the queue, or wholly after it.
+            let _ordered = lock(&self.0.mailbox_writer);
+            let epoch = self.0.epoch();
+            // Published before it is queued, so it is visible to `get_value`
+            // and state saving at once, and so that whatever the audio
+            // thread writes when it takes the edit (or a later host event)
+            // comes after this write, never before it.
+            let previous = self.0.params.get(id);
             self.0.params.set(id, plain);
+            if self.0.queue_only(EditEvent { kind: EditKind::Value, id, value: plain, epoch }) == Pushed::Rejected {
+                // Not queued (the backlog is full): the edit did not happen.
+                self.0.params.set(id, previous);
+            }
         }
+        // The host is called without the lock.
+        self.0.wake_if_stalled();
     }
     fn end(&self, id: ParamId) {
         self.0.enqueue(EditEvent { kind: EditKind::End, id, value: 0.0, epoch: self.0.epoch() });
@@ -407,7 +450,9 @@ impl Processor<'_> {
         let core = &self.shared.core;
         core.meter.publish(&self.engine.take_meter());
         core.blocks.fetch_add(1, Ordering::Relaxed);
-        let infinite = self.engine.tail() == Tail::Infinite;
+        let tail = self.engine.tail();
+        core.tail.store(tail_word(tail), Ordering::Relaxed);
+        let infinite = tail == Tail::Infinite;
         if infinite != self.tail_infinite {
             self.tail_infinite = infinite;
             if let Some(ext) = self.host.get_extension::<HostTail>() {
@@ -436,21 +481,41 @@ impl Processor<'_> {
 /// safe: no allocation, no locks.
 #[doc(hidden)]
 pub fn drain_editor(core: &Core, engine: &mut Engine, epoch: u8, renotify: &mut [bool; PARAM_COUNT], out: &mut OutputEvents) {
+    // Values the host's queue refused last time go first, so they stay
+    // ahead of the gesture end that follows them in the editor's queue.
+    for i in 0..PARAM_COUNT {
+        if renotify[i] {
+            let id = ParamId::ALL[i];
+            if out.try_push(ParamValueEvent::new(0, clap_id(id), Pckn::match_all(), engine.values().get(id))).is_ok() {
+                renotify[i] = false;
+            }
+        }
+    }
     while let Some(e) = core.queue.peek() {
         let age = edit_age(e.epoch, epoch);
         if age == EditAge::Ahead {
             break;
         }
-        let _ = core.queue.pop();
         match e.kind {
-            EditKind::Begin => {
-                let _ = out.try_push(ParamGestureBeginEvent::new(0, clap_id(e.id)));
+            EditKind::Begin | EditKind::End => {
+                // A gesture event the host's queue refuses stays at the head
+                // of the editor's queue (with everything behind it) and is
+                // offered again next block: a gesture is never left open.
+                let pushed = if e.kind == EditKind::Begin {
+                    out.try_push(ParamGestureBeginEvent::new(0, clap_id(e.id)))
+                } else {
+                    out.try_push(ParamGestureEndEvent::new(0, clap_id(e.id)))
+                };
+                if pushed.is_err() {
+                    break;
+                }
+                let _ = core.queue.pop();
             }
-            EditKind::End => {
-                let _ = out.try_push(ParamGestureEndEvent::new(0, clap_id(e.id)));
-            }
-            EditKind::Value if age == EditAge::Stale => {}
             EditKind::Value => {
+                let _ = core.queue.pop();
+                if age == EditAge::Stale {
+                    continue;
+                }
                 engine.set_param(e.id, e.value);
                 // What the host reads back and what a saved state holds is
                 // what the engine plays, whatever else wrote in between.
@@ -461,14 +526,6 @@ pub fn drain_editor(core: &Core, engine: &mut Engine, epoch: u8, renotify: &mut 
                     // value; report it again next block.
                     renotify[e.id.index()] = true;
                 }
-            }
-        }
-    }
-    for i in 0..PARAM_COUNT {
-        if renotify[i] {
-            let id = ParamId::ALL[i];
-            if out.try_push(ParamValueEvent::new(0, clap_id(id), Pckn::match_all(), engine.values().get(id))).is_ok() {
-                renotify[i] = false;
             }
         }
     }
@@ -492,6 +549,7 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
         // this is exactly the generation of `values`.
         let epoch = shared.core.epoch();
         shared.core.active.store(true, Ordering::Release);
+        shared.core.tail.store(tail_word(engine.tail()), Ordering::Relaxed);
         let tail_infinite = engine.tail() == Tail::Infinite;
         Ok(Processor {
             engine,
@@ -554,14 +612,17 @@ impl PluginAudioProcessorParams for Processor<'_> {
         }
         self.engine.process_block(&self.events, &mut [], &mut []);
         self.report_note_ends(output);
+        self.shared.core.tail.store(tail_word(self.engine.tail()), Ordering::Relaxed);
     }
 }
 
 impl PluginTailImpl for Processor<'_> {
+    /// CLAP lets a host ask this on its main thread while the audio thread
+    /// is processing, so it reads a published word, never the engine.
     fn get(&self) -> TailLength {
-        match self.engine.tail() {
-            Tail::Infinite => TailLength::Infinite,
-            Tail::Samples(n) => TailLength::Finite(n.min(i32::MAX as u64 - 1) as u32),
+        match self.shared.core.tail.load(Ordering::Relaxed) {
+            TAIL_INFINITE => TailLength::Infinite,
+            n => TailLength::Finite(n.min(i32::MAX as u64 - 1) as u32),
         }
     }
 }
@@ -783,15 +844,21 @@ impl PluginMainThreadParams for MainThread<'_> {
         let epoch = core.epoch();
         loop {
             core.pump_backlog();
-            let Some(e) = core.queue.pop() else { break };
+            let Some(e) = core.queue.peek() else { break };
             let id = clap_id(e.id);
-            let _ = match e.kind {
+            let pushed = match e.kind {
                 EditKind::Begin => output.try_push(ParamGestureBeginEvent::new(0, id)),
                 EditKind::End => output.try_push(ParamGestureEndEvent::new(0, id)),
                 // An edit that predates a state restore is superseded by it.
                 EditKind::Value if e.epoch != epoch => Ok(()),
                 EditKind::Value => output.try_push(ParamValueEvent::new(0, id, Pckn::match_all(), e.value)),
             };
+            if pushed.is_err() {
+                // The host's queue is full: this event and the ones behind
+                // it stay queued for the next flush or block, in order.
+                break;
+            }
+            let _ = core.queue.pop();
         }
         for event in input.iter() {
             if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event() {

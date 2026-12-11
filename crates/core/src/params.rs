@@ -462,10 +462,11 @@ impl ParamDesc {
     }
 
     /// Automation input: `None` for NaN or infinity (the event is ignored),
-    /// otherwise the value clamped into the range.
+    /// otherwise the value clamped into the range, with [`flush_tiny`]
+    /// applied.
     #[inline]
     pub fn sanitize_plain(&self, plain: f64) -> Option<f64> {
-        plain.is_finite().then(|| plain.clamp(self.min, self.max))
+        plain.is_finite().then(|| flush_tiny(plain).clamp(self.min, self.max))
     }
 
     /// Automation input in normalized form (VST3): `None` for non-finite.
@@ -559,6 +560,26 @@ pub struct ParamValues(pub [f64; PARAM_COUNT]);
 impl Default for ParamValues {
     fn default() -> Self {
         ParamValues(std::array::from_fn(|i| DESCRIPTORS[i].default))
+    }
+}
+
+/// Magnitudes below this are taken as exactly zero wherever a value enters
+/// the instrument (parameters, state documents, velocities).
+pub const TINY: f64 = 1.0e-30;
+
+/// `0.0` for a magnitude below [`TINY`], otherwise `v` unchanged.
+///
+/// No control of this instrument means anything at 1e-30 of its range, and
+/// a value like 1e-310 would otherwise turn into subnormal arithmetic in
+/// the voice loop, which some processors execute a hundred times slower
+/// (TDD MB-06: no denormal stall). Applied at admission, so the engine, the
+/// host's read-back and a saved state all hold the same number.
+#[inline]
+pub fn flush_tiny(v: f64) -> f64 {
+    if v.abs() < TINY {
+        0.0
+    } else {
+        v
     }
 }
 

@@ -22,7 +22,7 @@ vst3 = "=0.3.0"
 libloading = "=0.9.1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-x11rb = "=0.14.0"
+x11rb = { version = "=0.14.0", features = ["xtest"] }
 
 [target.'cfg(target_os = "windows")'.dev-dependencies]
 windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }

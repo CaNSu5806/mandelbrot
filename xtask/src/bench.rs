@@ -103,6 +103,12 @@ fn cpu_model() -> String {
         .unwrap_or_else(|| "unknown CPU".into())
 }
 
+/// The CPUs the scheduler may run this process on (Linux), as the kernel prints the list.
+fn cpu_affinity() -> Option<String> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    status.lines().find_map(|l| l.strip_prefix("Cpus_allowed_list:")).map(|l| l.trim().to_owned())
+}
+
 fn os_description() -> String {
     let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").map(|s| s.trim().to_owned()).unwrap_or_default();
     if kernel.is_empty() {
@@ -175,6 +181,9 @@ pub fn bench(args: &Args) -> Res<()> {
     );
     let _ = writeln!(out, "* CPU: {} ({} logical cores)", cpu_model(), std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0));
     let _ = writeln!(out, "* OS: {}", os_description());
+    if let Some(cpus) = cpu_affinity() {
+        let _ = writeln!(out, "* CPUs this run was allowed on: {cpus}");
+    }
     let _ = writeln!(
         out,
         "* Compiler: Rust {} (release profile: opt-level 3, thin LTO), target `{}`",
@@ -183,7 +192,7 @@ pub fn bench(args: &Args) -> Res<()> {
     );
     let _ = writeln!(
         out,
-        "* Measured: wall-clock time of each `Engine::process_block` call on one thread at normal priority. Each case plays\n  its voices on low keys so that no partial is masked: \"depth 5\" evaluates all 63 partials of every voice.\n"
+        "* Measured: wall-clock time of each `Engine::process_block` call on one thread at normal priority. Each case plays\n  its voices on low keys so that no partial is masked: \"depth 5\" evaluates all 63 partials of every voice.\n* Blocks are processed back to back, faster than real time: \"20 seconds\" and \"10 minutes\" are lengths of audio,\n  not of the run, and the caches stay warmer than they would between the callbacks of an audio device.\n"
     );
     let _ = writeln!(
         out,
@@ -202,6 +211,7 @@ pub fn bench(args: &Args) -> Res<()> {
             stats.p99 * 1e6
         );
     }
+    let mut target_met = None;
     if target_minutes > 0.0 {
         let case = Case { name: "MB-11 target: depth 5", rate: 48_000.0, block: 128, voices: 16, patch: deep(), automation: 0 };
         let stats = run_case(&case, target_minutes * 60.0)?;
@@ -212,6 +222,7 @@ pub fn bench(args: &Args) -> Res<()> {
         out.push_str(HEADER);
         row(&mut out, &case, &stats);
         let (p99, max) = (stats.p99 / budget, stats.max / budget);
+        target_met = Some(p99 <= 0.5 && max < 1.0);
         let _ = writeln!(
             out,
             "\np99 is {:.1} % of the deadline ({}); the slowest block was {:.1} % ({}); {} of {} blocks exceeded the deadline.",
@@ -229,6 +240,13 @@ pub fn bench(args: &Args) -> Res<()> {
             println!("wrote {path}");
         }
         None => print!("{out}"),
+    }
+    if args.flag("--enforce-target") {
+        match target_met {
+            Some(true) => {}
+            Some(false) => return Err("the MB-11 target was not met in this run (see the report)".into()),
+            None => return Err("--enforce-target needs --target-minutes".into()),
+        }
     }
     Ok(())
 }
@@ -272,8 +290,26 @@ fn random_event(rng: &mut Rng) -> EventKind {
 /// resident set after warm-up.
 pub fn soak(args: &Args) -> Res<()> {
     let minutes: f64 = args.num("--minutes", 30.0)?;
-    let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
     let mut log = String::new();
+    let result = run_soak(minutes, &mut log);
+    if let Err(e) = &result {
+        // A failed run replaces an earlier log too: a stale pass must not stay behind.
+        let line = format!("SOAK FAILED: {e}");
+        println!("{line}");
+        log.push_str(&line);
+        log.push('\n');
+    }
+    if let Some(path) = args.get("--log") {
+        std::fs::write(path, &log)?;
+    }
+    result
+}
+
+fn run_soak(minutes: f64, log: &mut String) -> Res<()> {
+    if !(minutes.is_finite() && minutes > 0.0) {
+        return Err("--minutes must be a positive number: nothing would be run".into());
+    }
+    let deadline = Instant::now() + Duration::from_secs_f64(minutes * 60.0);
     let mut say = |line: String| {
         println!("{line}");
         log.push_str(&line);
@@ -330,9 +366,9 @@ pub fn soak(args: &Args) -> Res<()> {
         if Instant::now() >= next_report {
             next_report += Duration::from_secs(300);
             say(format!(
-                "  {rounds} rounds, {blocks} blocks, {:.1} hours of audio, peak {peak:.4}, rss {:?} KiB",
+                "  {rounds} rounds, {blocks} blocks, {:.1} hours of audio, peak {peak:.4}, resident set {}",
                 frames as f64 / 48_000.0 / 3600.0,
-                rss_kib()
+                rss_kib().map_or_else(|| "not available".to_owned(), |kib| format!("{kib} KiB"))
             ));
         }
     }
@@ -343,18 +379,19 @@ pub fn soak(args: &Args) -> Res<()> {
     say(format!(
         "soak finished: {rounds} engine instances, {blocks} blocks, {frames} frames, largest output peak {peak:.4} (ceiling {CEILING}), largest pre-ceiling peak {pre_peak:.3}, {steals} steals"
     ));
+    if blocks == 0 {
+        return Err("no block was processed: nothing was checked".into());
+    }
     say(match growth {
         Some(g) => format!("resident set growth after warm-up: {g} KiB"),
-        None => "resident set size is not available on this system".to_owned(),
+        None if rounds < 3 => "resident set growth: NOT CHECKED, the run was shorter than the three 20-second rounds of warm-up".to_owned(),
+        None => "resident set growth: NOT CHECKED, the resident set size is not available on this system".to_owned(),
     });
-    say("no invariant violation: every sample finite and at or below the ceiling, fault count 0, no overflow counters".to_owned());
     if let Some(g) = growth {
         if g > 16 * 1024 {
-            return Err(format!("soak: the resident set grew by {g} KiB after warm-up").into());
+            return Err(format!("the resident set grew by {g} KiB after warm-up").into());
         }
     }
-    if let Some(path) = args.get("--log") {
-        std::fs::write(path, &log)?;
-    }
+    say("no invariant violation: every sample finite and at or below the ceiling, fault count 0, no overflow counters".to_owned());
     Ok(())
 }

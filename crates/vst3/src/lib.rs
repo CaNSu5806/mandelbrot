@@ -616,6 +616,11 @@ impl IAudioProcessorTrait for Processor {
 
         if let Some((values, _)) = self.mailbox.take(&mut audio.restore_seen) {
             engine.restore(&values);
+            // Automation of the previous patch may have been published
+            // after `setState` published the restored one (the two threads
+            // are not ordered): from here on the store holds what the
+            // engine holds.
+            self.params.set_all(engine.values());
         }
         // SAFETY: both pointers are null or valid during the call.
         unsafe { self.collect(data.inputParameterChanges, data.inputEvents, &mut audio.events) };
@@ -734,6 +739,9 @@ pub struct ControllerShared {
     /// from when they were made; older ones are dropped at delivery.
     restores: AtomicU32,
     rejected: AtomicU64,
+    /// Orders the editor's value edits against state restores. Held by
+    /// non-real-time threads only, and never while the host is called.
+    order: Mutex<()>,
 }
 
 impl ControllerShared {
@@ -748,6 +756,7 @@ impl ControllerShared {
             window_wants_main_thread: AtomicBool::new(false),
             restores: AtomicU32::new(0),
             rejected: AtomicU64::new(0),
+            order: Mutex::new(()),
         }
     }
 
@@ -756,8 +765,11 @@ impl ControllerShared {
     }
 
     fn send(&self, e: EditEvent) {
-        let guard = lock(&self.handler);
-        let Some(Handler(handler)) = guard.as_ref() else { return };
+        // A reference of our own, so the lock is not held while the host
+        // runs: a host may call `setComponentHandler` or `terminate` from
+        // inside its handler.
+        let handler = lock(&self.handler).as_ref().map(|h| h.0.clone());
+        let Some(handler) = handler else { return };
         let id = e.id.id();
         // SAFETY: `handler` is a valid `IComponentHandler` kept alive by the
         // `ComPtr`; the methods take plain values.
@@ -798,6 +810,8 @@ impl ControllerShared {
     /// A state arrived from the component: the patch is replaced and every
     /// edit queued before this point is superseded.
     fn restored(&self, values: &ParamValues) {
+        // Serialized with the editor's edits (see `Port::set`).
+        let _ordered = lock(&self.order);
         self.restores.fetch_add(1, Ordering::AcqRel);
         self.params.set_all(values);
     }
@@ -819,9 +833,19 @@ impl HostPort for Port {
     }
     fn set(&self, id: ParamId, plain: f64) {
         let Some(plain) = id.desc().sanitize_plain(plain) else { return };
+        // Serialized with state restores (`restored` holds the same lock;
+        // the audio thread never does): an edit is made wholly before a
+        // restore, which then replaces it in the store and makes it stale
+        // in the queue, or wholly after it. No host call is made here.
+        let _ordered = lock(&self.0.order);
         let epoch = self.0.epoch();
-        if self.0.submit(EditEvent { kind: EditKind::Value, id, value: plain, epoch }) != Pushed::Rejected && epoch == self.0.epoch() {
-            self.0.params.set(id, plain);
+        // Published before it is queued, so a host value that arrives after
+        // the edit was delivered is never overwritten by a late write here.
+        let previous = self.0.params.get(id);
+        self.0.params.set(id, plain);
+        if self.0.submit(EditEvent { kind: EditKind::Value, id, value: plain, epoch }) == Pushed::Rejected {
+            // Not queued (the backlog is full): the edit did not happen.
+            self.0.params.set(id, previous);
         }
     }
     fn end(&self, id: ParamId) {
@@ -939,7 +963,10 @@ impl IEditControllerTrait for Controller {
             info.id = d.id.id();
             copy_wstring(d.label, &mut info.title);
             copy_wstring(d.label, &mut info.shortTitle);
-            copy_wstring(d.unit_label(), &mut info.units);
+            // The text of a value carries its unit ("20.0 ms", "1.20 s"),
+            // which depends on the value; a separate unit would be shown
+            // twice or contradict it.
+            copy_wstring("", &mut info.units);
             info.defaultNormalizedValue = d.default_normalized();
             info.flags = if d.automatable { ParameterInfo_::ParameterFlags_::kCanAutomate as int32 } else { 0 };
         } else {
@@ -1176,11 +1203,15 @@ impl View {
     }
 
     fn close(&self) {
-        self.stop_timer();
+        // The window first, the timer after: while the window closes (its
+        // thread ends an open gesture on the way out) `deferred` still says
+        // that the UI thread delivers, so nothing reaches the host from the
+        // window's thread. This thread delivers what is left, below.
         let slot = lock(&self.window).take();
         if let Some(WindowSlot(w)) = slot {
             w.close();
         }
+        self.stop_timer();
         // Anything the editor queued just before closing still reaches the host.
         self.shared.drain_edits();
     }

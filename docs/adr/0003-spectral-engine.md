@@ -112,6 +112,20 @@ Measured cost: `docs/verification/bench.md`. First measurement on the developmen
 48 kHz, 128-frame blocks, 16 voices × 63 partials all sounding): mean 14.5 % of the block time, p99 22 %; with both
 LFOs moving every table every sample: mean 22 %, p99 33 %.
 
+## Denormal safety
+
+Two floors keep subnormal numbers out of the voice loop (TDD MB-06). They were added after a review showed that
+Decay gliding to 0 with all levels open leaves the level-5 weights, `(decay/2)^5`, between 1e-38 and 1e-45 (subnormal
+in `f32`) for about 2000 samples, 32 partials per voice.
+
+* `params::TINY = 1e-30`: a parameter value, velocity or pitch bend of smaller magnitude is exactly 0 where it enters
+  the instrument (`sanitize_plain`, state parsing, note-on). With control smoothing ending at a distance of 1e-9, no
+  `f64` product in the tree math can then underflow.
+* `voice::QUIET = 1e-20` (−400 dBFS): a tree weight, a depth gate, a velocity gain or a per-channel partial amplitude
+  below it is exactly 0, and a partial with nothing on either channel is left out of the sum. This is not a quality
+  reduction: such a partial is some 250 dB below the resolution of the 32-bit output, and against the exact model the
+  error stays at the size it had (`mb06_realtime`). Its phase still advances like every other partial's.
+
 ## Accepted limitations
 
 1. **Modulation sidebands.** The mask bounds *where partials are*, not the spectrum of a partial that glides. Ratio

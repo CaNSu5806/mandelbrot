@@ -33,6 +33,26 @@ pub const NOTE_END_CAPACITY: usize = MAX_EVENTS + MAX_VOICES;
 
 const NO_VOICE: u8 = u8::MAX;
 
+/// Amplitudes below this (-400 dBFS) are exactly zero.
+///
+/// A partial that quiet is some 250 dB below the resolution of the 32-bit
+/// output, so leaving it out changes no sample; keeping it would mean
+/// arithmetic on subnormal numbers once a weight decays far enough (Decay
+/// or Branch Mix gliding to 0), which some processors execute a hundred
+/// times slower. The floor is far enough above the smallest normal number
+/// (1.2e-38) that the products in the voice loop stay normal too.
+pub const QUIET: f32 = 1.0e-20;
+
+/// `0.0` for an amplitude below [`QUIET`], otherwise `a` unchanged.
+#[inline(always)]
+pub fn quiet(a: f32) -> f32 {
+    if a.abs() < QUIET {
+        0.0
+    } else {
+        a
+    }
+}
+
 /// Per-sample tables every voice reads: the tree, its level sums, the pans
 /// and the phase offsets for the current (smoothed, modulated) controls.
 #[derive(Clone, Debug)]
@@ -220,7 +240,7 @@ impl Voice {
         let mut gate = [0.0f32; LEVELS];
         let mut sum = 0.0f32;
         for n in 0..LEVELS {
-            gate[n] = depth_gate(n, depth) as f32;
+            gate[n] = quiet(depth_gate(n, depth) as f32);
             sum += gate[n] * shared.level_sum[n];
         }
         // Normalize by max(1, Σ w·g) taken before the mask (TDD §3.2).
@@ -231,10 +251,13 @@ impl Voice {
             self.inc[i] = inc;
             let weight = shared.w[i] * gate[LEVEL_OF[i] as usize];
             let amp = if weight > 0.0 { weight * inv * mask_with(inc, |u| table.cos_turns(u) as f64) as f32 } else { 0.0 };
-            if amp > 0.0 {
+            // Below the floor a channel's amplitude is exactly zero (see
+            // `QUIET`); a partial with nothing on either side is not summed.
+            let (l, r) = (quiet(amp * shared.pan_l[i]), quiet(amp * shared.pan_r[i]));
+            if l > 0.0 || r > 0.0 {
                 // Compact: entry `count` belongs to partial `i`.
-                self.amp_l[count] = amp * shared.pan_l[i];
-                self.amp_r[count] = amp * shared.pan_r[i];
+                self.amp_l[count] = l;
+                self.amp_r[count] = r;
                 self.sounding[count] = i as u8;
                 count += 1;
             }
@@ -712,6 +735,32 @@ impl VoiceBank {
         self.ledger = [None; LEDGER_CAPACITY];
         self.held = 0;
         self.sustain = [false; CHANNELS];
+    }
+
+    /// Overload or fault: every voice ends at once, without a tail (the
+    /// block must be exact silence), and is reported as ended; ownership
+    /// and pedals are forgotten. Note ends still waiting for the host are
+    /// kept. No allocation, no deallocation.
+    pub fn panic(&mut self) {
+        self.choke_all();
+        for v in self.voices.iter_mut() {
+            v.tail_left = 0;
+            v.tail_now = (0.0, 0.0);
+            v.last = (0.0, 0.0);
+        }
+    }
+
+    /// Number of subnormal amplitudes in the voices' tables (always zero;
+    /// a test hook for the denormal guarantee).
+    #[doc(hidden)]
+    pub fn subnormal_amplitudes(&self) -> usize {
+        self.voices
+            .iter()
+            .map(|v| {
+                let n = v.sounding_n;
+                v.amp_l[..n].iter().chain(v.amp_r[..n].iter()).filter(|a| a.is_subnormal()).count() + usize::from(v.vel_amp.is_subnormal())
+            })
+            .sum()
     }
 
     /// Hard reset: voices, tails, ledger, pedals, order counter and pending

@@ -12,9 +12,9 @@
 use crate::envelope::{smooth_step, stage_samples, EnvTargets};
 use crate::midi::{EventBuffer, EventKind, BEND_RANGE, CHANNELS};
 use crate::osc::{wrap_unit, SineTable};
-use crate::params::{ParamId as P, ParamValues, PARAM_COUNT};
+use crate::params::{flush_tiny, ParamId as P, ParamValues, PARAM_COUNT};
 use crate::spectrum::{note_hz, pan_gains_with, TreeParams, LEVELS, MAX_DEPTH, NODES, PATH_PAN, PHASE_OFFSET};
-use crate::voice::{BankStats, NoteEnd, NoteStart, Shared, VoiceBank, MAX_VOICES, STEAL_FADE};
+use crate::voice::{quiet, BankStats, NoteEnd, NoteStart, Shared, VoiceBank, MAX_VOICES, STEAL_FADE};
 use std::f64::consts::TAU;
 use std::fmt;
 
@@ -328,7 +328,9 @@ impl Engine {
             s.tree.rebuild(&tp);
             let mut sums = [0.0f32; LEVELS];
             for i in 0..NODES {
-                let w = s.tree.w[i] as f32;
+                // A weight far below anything audible is exactly zero, so the
+                // voices never multiply by a subnormal number.
+                let w = quiet(s.tree.w[i] as f32);
                 s.w[i] = w;
                 sums[crate::spectrum::LEVEL_OF[i] as usize] += w;
             }
@@ -348,7 +350,7 @@ impl Engine {
         if self.dispersion != self.built_dispersion {
             self.built_dispersion = self.dispersion;
             for i in 0..NODES {
-                self.shared.phase_off[i] = self.dispersion * PHASE_OFFSET[i];
+                self.shared.phase_off[i] = flush_tiny(self.dispersion * PHASE_OFFSET[i]);
             }
         }
     }
@@ -360,19 +362,20 @@ impl Engine {
     /// Applies one event at the current sample position.
     #[inline]
     pub fn handle(&mut self, kind: &EventKind) {
+        if !kind.is_well_formed() {
+            // Dropped and counted, whatever built it (ADR 0002).
+            self.malformed = self.malformed.saturating_add(1);
+            return;
+        }
         match *kind {
             EventKind::Param { id, plain } => self.set_param(id, plain),
             EventKind::NoteOn { channel, key, note_id, velocity } => {
-                if channel as usize >= CHANNELS || key > 127 || !velocity.is_finite() {
-                    self.malformed = self.malformed.saturating_add(1);
-                    return;
-                }
-                let v = velocity.clamp(0.0, 1.0) as f64;
+                let v = flush_tiny(velocity.clamp(0.0, 1.0) as f64);
                 let sens = self.values.get(P::VelocityAmp);
                 let start = NoteStart {
                     attack_samples: stage_samples(self.values.get(P::Attack), self.spec.sample_rate),
                     base_norm: note_hz(key as f64, 0.0) * self.inv_fs,
-                    vel_amp: (1.0 - sens + sens * v) as f32,
+                    vel_amp: quiet((1.0 - sens + sens * v) as f32),
                     vel_depth: self.values.get(P::VelocityDepth) * v,
                 };
                 self.bank.note_on(channel, key, note_id, &start);
@@ -383,39 +386,25 @@ impl Engine {
             }
             EventKind::NoteChoke { addr } => self.bank.choke(&addr),
             EventKind::PitchBend { channel, value } => {
-                let c = channel as usize;
-                if c >= CHANNELS || !value.is_finite() {
-                    self.malformed = self.malformed.saturating_add(1);
-                    return;
-                }
-                self.bend_target[c] = value.clamp(-1.0, 1.0) as f64 * BEND_RANGE;
+                let c = channel as usize & (CHANNELS - 1);
+                self.bend_target[c] = flush_tiny(value.clamp(-1.0, 1.0) as f64) * BEND_RANGE;
                 self.bend_moving |= 1 << c;
             }
             EventKind::Sustain { channel, down } => {
-                if (channel as usize) < CHANNELS {
-                    let n = self.release_samples();
-                    self.bank.set_sustain(channel, down, n);
-                }
+                let n = self.release_samples();
+                self.bank.set_sustain(channel, down, n);
             }
             EventKind::AllNotesOff { channel } => {
-                if (channel as usize) < CHANNELS {
-                    let n = self.release_samples();
-                    self.bank.all_notes_off(channel, n);
-                }
+                let n = self.release_samples();
+                self.bank.all_notes_off(channel, n);
             }
-            EventKind::AllSoundOff { channel } => {
-                if (channel as usize) < CHANNELS {
-                    self.bank.all_sound_off(channel);
-                }
-            }
+            EventKind::AllSoundOff { channel } => self.bank.all_sound_off(channel),
             EventKind::ResetControllers { channel } => {
-                let c = channel as usize;
-                if c < CHANNELS {
-                    self.bend_target[c] = 0.0;
-                    self.bend_moving |= 1 << c;
-                    let n = self.release_samples();
-                    self.bank.set_sustain(channel, false, n);
-                }
+                let c = channel as usize & (CHANNELS - 1);
+                self.bend_target[c] = 0.0;
+                self.bend_moving |= 1 << c;
+                let n = self.release_samples();
+                self.bank.set_sustain(channel, false, n);
             }
         }
     }
@@ -482,10 +471,10 @@ impl Engine {
         let g = VOICE_HEADROOM * self.gain as f32;
         let (pl, pr) = (l * g, r * g);
         if !(pl.is_finite() && pr.is_finite()) {
-            // A fault, never expected with admitted input: silence, a
-            // bounded full clear, and a count.
+            // A fault, never expected with admitted input: silence, every
+            // voice ended (and reported as ended), and a count.
             self.faults = self.faults.saturating_add(1);
-            self.bank.reset();
+            self.bank.panic();
             return (0.0, 0.0);
         }
         self.pre_peak = self.pre_peak.max(pl.abs()).max(pr.abs());
@@ -558,14 +547,27 @@ impl Engine {
         }
     }
 
+    /// Number of subnormal amplitudes inside the voices (always zero; a
+    /// test hook for the denormal guarantee).
+    #[doc(hidden)]
+    pub fn subnormal_amplitudes(&self) -> usize {
+        self.bank.subnormal_amplitudes() + self.shared.w.iter().filter(|w| w.is_subnormal()).count()
+    }
+
     /// `true` if every sample of the last [`process_block`](Self::process_block) was exactly zero.
     pub fn last_block_silent(&self) -> bool {
         self.block_silent
     }
 
-    /// Drops all notes, tails, pedals and bends at once.
+    /// Overload: drops all notes, tails, pedals and bends at once. Every
+    /// voice that ends this way is reported as ended, and note ends still
+    /// waiting for the host are kept.
     fn clear_performance(&mut self) {
-        self.bank.reset();
+        self.bank.panic();
+        self.clear_bends();
+    }
+
+    fn clear_bends(&mut self) {
         self.bend_target = [0.0; CHANNELS];
         self.bend = [0.0; CHANNELS];
         self.bend_ratio = [1.0; CHANNELS];
@@ -577,7 +579,10 @@ impl Engine {
     /// control jumps to its target. The patch is kept. No de-click: a reset
     /// is a discontinuity by definition.
     pub fn reset(&mut self) {
-        self.clear_performance();
+        // The host asked for this, so it knows every note is gone: pending
+        // note ends are discarded with everything else.
+        self.bank.reset();
+        self.clear_bends();
         self.ratio_lfo = 0.0;
         self.depth_lfo = 0.0;
         self.snap_controls();

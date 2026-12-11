@@ -42,6 +42,13 @@ impl NoteAddr {
         (channel_ok && key_ok && note_id >= ANY).then_some(NoteAddr { channel: channel as i16, key: key as i16, note_id })
     }
 
+    /// `true` if each field is a valid value or the wildcard (what
+    /// [`checked`](Self::checked) produces).
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        (ANY as i16..CHANNELS as i16).contains(&self.channel) && (ANY as i16..128).contains(&self.key) && self.note_id >= ANY
+    }
+
     /// `true` when both channel and key are given: the address of one key.
     #[inline]
     pub fn is_one_key(&self) -> bool {
@@ -83,6 +90,27 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    /// `true` if the engine admits this event: channels below 16, keys below
+    /// 128, note IDs of `-1` or more, finite velocity and bend. The checked
+    /// constructors only build such events; the engine checks again and
+    /// counts what fails (an event built by hand, a corrupted one).
+    #[inline]
+    pub fn is_well_formed(&self) -> bool {
+        let channel_ok = |c: u8| (c as usize) < CHANNELS;
+        match *self {
+            EventKind::NoteOn { channel, key, note_id, velocity } => {
+                channel_ok(channel) && key < 128 && note_id >= ANY && velocity.is_finite()
+            }
+            EventKind::NoteOff { addr } | EventKind::NoteChoke { addr } => addr.is_valid(),
+            EventKind::Param { .. } => true,
+            EventKind::PitchBend { channel, value } => channel_ok(channel) && value.is_finite(),
+            EventKind::Sustain { channel, .. }
+            | EventKind::AllNotesOff { channel }
+            | EventKind::AllSoundOff { channel }
+            | EventKind::ResetControllers { channel } => channel_ok(channel),
+        }
+    }
+
     /// Checked note-on from protocol values: `None` for an out-of-range
     /// channel or key, an invalid note ID or a non-finite velocity. A finite
     /// velocity outside `0..=1` is clamped.

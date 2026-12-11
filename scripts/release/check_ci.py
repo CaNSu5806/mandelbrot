@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
-"""Decides whether a commit may be released: its newest CI run must be complete and green.
+"""Decides whether a commit may be released: its newest CI run on a push must be complete and green.
 
     gh run list --workflow ci.yml --commit <sha> --json databaseId,headSha,status,conclusion,createdAt,event \
         | python3 scripts/release/check_ci.py --sha <sha>
 
-Exit 0 only if at least one run of the workflow exists for exactly that commit and the newest
-of them finished with conclusion "success". A missing run, a run for another commit, a newest
-run that failed, was cancelled or is still in progress: all exit 1. Malformed input exits 1.
+Exit 0 only if at least one run of the workflow that was started by a push exists for exactly
+that commit and the newest of them finished with conclusion "success". A missing run, a run
+for another commit, a newest run that failed, was cancelled or is still in progress: all exit
+1. Malformed input exits 1.
+
+Only `push` runs count. A `pull_request` run is recorded under the head commit of the branch
+but tests the merge of that branch with its base: a different tree from the one a tag on that
+commit would release.
 """
 import json
 import sys
@@ -16,8 +21,12 @@ def decide(runs, sha):
     """Returns (ok, message)."""
     if not isinstance(runs, list):
         return False, "the CI run list is not a list"
-    mine = [r for r in runs if isinstance(r, dict) and r.get("headSha") == sha]
+    for_commit = [r for r in runs if isinstance(r, dict) and r.get("headSha") == sha]
+    mine = [r for r in for_commit if r.get("event") == "push"]
     if not mine:
+        if for_commit:
+            events = sorted({str(r.get("event")) for r in for_commit})
+            return False, f"no CI run on a push for {sha} (only: {', '.join(events)}); a pull-request run tests another tree"
         others = sorted({str(r.get("headSha"))[:12] for r in runs if isinstance(r, dict)})
         seen = f" (runs exist for other commits: {', '.join(others)})" if others else ""
         return False, f"no CI run for {sha}{seen}"
