@@ -99,9 +99,14 @@ mod pointer {
         let (conn, screen) = x11rb::connect(None).ok()?;
         let root = conn.setup().roots[screen].root;
         let at = conn.translate_coordinates(window, root, x, y).ok()?.reply().ok()?;
+        // Arrive from somewhere else: a pointer that already rests on the
+        // spot produces no motion event, and the editor would not know
+        // where it is.
+        conn.xtest_fake_input(MOTION, 0, 0, root, at.dst_x - 40, at.dst_y - 12, 0).ok()?.check().ok()?;
+        std::thread::sleep(std::time::Duration::from_millis(120));
         conn.xtest_fake_input(MOTION, 0, 0, root, at.dst_x, at.dst_y, 0).ok()?.check().ok()?;
         // The editor has to draw a frame with the pointer there first.
-        std::thread::sleep(std::time::Duration::from_millis(250));
+        std::thread::sleep(std::time::Duration::from_millis(300));
         let held = Held(conn, root);
         held.0.xtest_fake_input(PRESS, 1, 0, root, 0, 0, 0).ok()?.check().ok()?;
         Some(held)
@@ -238,9 +243,18 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
             #[cfg(target_os = "linux")]
             let held = if round == 0 {
                 host.wait(Duration::from_millis(400), &pump, |_| false);
-                let held = pointer::press(host.child_id().expect("child window") as u32, 200, 403);
-                let began = host.wait(WAIT, &pump, |_| log.lock().unwrap().iter().any(|l| l.starts_with("begin ")));
-                if !began {
+                let began = || log.lock().unwrap().iter().any(|l| l.starts_with("begin "));
+                let mut held = None;
+                // The pointer is shared with whoever sits at the machine: try a few times.
+                for _attempt in 0..4 {
+                    held = pointer::press(host.child_id().expect("child window") as u32, 200, 403);
+                    if host.wait(Duration::from_secs(2), &pump, |_| began()) {
+                        break;
+                    }
+                    held = None; // releases the button
+                    host.wait(Duration::from_millis(200), &pump, |_| false);
+                }
+                if held.is_none() {
                     assert!(
                         !host_window::display_required(),
                         "pressing the Depth slider did not start a gesture: {:?}",
@@ -248,7 +262,7 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
                     );
                     println!("NOT RUN: the pointer press did not reach the editor (is the pointer in use?)");
                 }
-                held.filter(|_| began)
+                held
             } else {
                 None
             };
