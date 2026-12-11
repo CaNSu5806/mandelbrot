@@ -617,6 +617,30 @@ mod tests {
         // A second Begin of an open gesture is refused.
         assert_eq!(b.push(begin(ParamId::Ratio)), Pushed::Accepted);
         assert_eq!(b.push(begin(ParamId::Ratio)), Pushed::Rejected);
+        assert_eq!(b.push(end(ParamId::Ratio)), Pushed::Accepted);
+        // With exactly one slot left a gesture does not start: its End would
+        // have nowhere to go.
+        let mut b = EditBacklog::new(6);
+        for i in 0..5 {
+            assert_eq!(b.push(value(ParamId::Spread, i as f64 / 10.0, 0)), Pushed::Accepted);
+        }
+        assert_eq!(b.push(begin(ParamId::Decay)), Pushed::Rejected, "one free slot is not enough for Begin and End");
+        assert_eq!(b.push(end(ParamId::Decay)), Pushed::Rejected);
+        assert_eq!(b.len(), 5);
+        // However it is filled, the buffer never holds more than its capacity.
+        let mut b = EditBacklog::new(8);
+        let mut state = 9u32;
+        for _ in 0..5_000 {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            let id = ParamId::ALL[(state >> 8) as usize % 5];
+            let e = match (state >> 20) % 3 {
+                0 => begin(id),
+                1 => value(id, 0.5, 0),
+                _ => end(id),
+            };
+            b.push(e);
+            assert!(b.len() <= b.capacity(), "the backlog grew past its capacity");
+        }
     }
 
     #[test]

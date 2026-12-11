@@ -753,9 +753,48 @@ fn malformed_events_and_overflowing_blocks_fail_closed() {
     inst.plugin.deactivate(proc_.stop_processing());
 }
 
+/// The same plugin, linked into this test executable instead of loaded
+/// from the shared library.
+///
+/// A dynamically loaded Rust library carries its own allocator: what it
+/// allocates never passes through this executable's counting allocator, so
+/// a "no allocation" check through `dlopen` would observe nothing. The
+/// adapter's code is therefore also linked statically (the crate is built
+/// as a library too) and driven through the very same `clap_entry`
+/// descriptor and C function table; then every allocation and every free
+/// inside `clap_plugin.process` is counted.
+fn static_entry() -> PluginEntry {
+    // SAFETY: the descriptor is this crate's own exported entry, compiled into this executable.
+    unsafe { PluginEntry::load_from_raw(&mandelbrot_clap::clap_entry, c"/in-process/Mandelbrot.clap") }.expect("in-process clap_entry")
+}
+
+#[test]
+fn the_allocation_guard_observes_the_statically_linked_adapter() {
+    // Positive control: activation allocates (engine, tables, event buffer) and the guard sees it.
+    let entry = static_entry();
+    let mut inst = instantiate(&entry);
+    let c = inst.counters.clone();
+    let (proc_, heap) = alloc_guard::guarded(|| inst.plugin.activate(move |_, _| HostAudio(c), config(256)).expect("activate"));
+    assert!(heap.allocs > 3, "activation must be seen allocating: {heap:?}");
+    let (_, heap) = alloc_guard::guarded(|| inst.plugin.deactivate(proc_));
+    assert!(heap.frees > 3, "deactivation must be seen freeing: {heap:?}");
+    // And it is the same plugin as the shared library: same descriptor, same audio.
+    let mut t = performance();
+    let mut inst = instantiate_with(&entry, &quick());
+    let mut proc_ = start(&mut inst, 512);
+    let (out, _) = run(&mut proc_, &mut t, 12_000, &[512], Dialect::Clap);
+    inst.plugin.deactivate(proc_.stop_processing());
+    let dynamic = load_entry();
+    let mut inst = instantiate_with(&dynamic, &quick());
+    let mut proc_ = start(&mut inst, 512);
+    let (out_dynamic, _) = run(&mut proc_, &mut t, 12_000, &[512], Dialect::Clap);
+    inst.plugin.deactivate(proc_.stop_processing());
+    assert!(out.bit_equal(&out_dynamic) && out.peak() > 0.01);
+}
+
 #[test]
 fn process_does_not_allocate_or_free_under_worst_case_load() {
-    let entry = load_entry();
+    let entry = static_entry();
     let mut inst = instantiate(&entry);
     // Worst case: full depth, both LFOs, constant stealing, dense automation.
     let worst = ParamValues::default().with(P::Depth, 5.0).with(P::RatioLfoAmount, 0.5).with(P::DepthLfoAmount, 2.0).with(P::Release, 0.05);

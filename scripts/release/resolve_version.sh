@@ -67,7 +67,6 @@ elif [ "$EVENT_NAME" = "push" ]; then
   tag="${REF_NAME:-}"
   [[ "$tag" == v* ]] || fail "'${tag}' is not a release tag"
   version="${tag#v}"
-  [[ "$version" =~ $semver ]] || fail "${tag} is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE"
   tagged="$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" 2>/dev/null)" || fail "tag ${tag} does not exist in this checkout"
   [ "$tagged" = "$commit" ] || fail "tag ${tag} points at ${tagged}, but this run is for ${commit}"
   ref="$tag"
@@ -75,7 +74,8 @@ else
   fail "unsupported event '${EVENT_NAME}' (only workflow_dispatch and tag pushes release)"
 fi
 
-[[ "$version" =~ $semver ]] || fail "'${version}' is not a semantic version"
+# One check for both paths: a pushed tag is validated here, a computed version re-checked.
+[[ "$version" =~ $semver ]] || fail "${tag} is not vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-PRERELEASE"
 if [[ "$version" == *-* ]]; then prerelease=true; else prerelease=false; fi
 {
   echo "tag=$tag"

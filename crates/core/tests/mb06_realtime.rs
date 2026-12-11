@@ -260,7 +260,11 @@ fn idle_output_is_exact_silence_and_the_timeline_keeps_running() {
     e.render(&mut a.l, &mut a.r);
     reference.render(&mut b.l, &mut b.r);
     assert!(a.bit_equal(&b) && a.peak() > 0.01);
-    assert!((e.effective().1 - 2.0).abs() > 0.05, "the ratio LFO is somewhere on its swing: {}", e.effective().1);
+    // The LFO is where the sample clock puts it: 52800 samples at 0.2 Hz, amount 0.8, around ratio 2.
+    let phase = 0.2 * 52_799.0 / fs;
+    let want = 2.0 + 0.8 * (2.0 * std::f64::consts::PI * phase).sin();
+    assert!((e.effective().1 - want).abs() < 1e-6, "ratio LFO after 1.1 s (1 s of it silent): {} instead of {want}", e.effective().1);
+    assert!((want - 2.0).abs() > 0.5, "the check is not about a zero crossing");
 }
 
 #[test]

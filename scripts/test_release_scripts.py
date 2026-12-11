@@ -186,7 +186,21 @@ class CheckCi(unittest.TestCase):
         self.assertIn("no CI run for", msg)
 
     def test_failed_cancelled_and_unfinished_runs_fail(self):
-        for status, conclusion in (("completed", "failure"), ("completed", "cancelled"), ("completed", "skipped"), ("completed", None), ("in_progress", None), ("queued", None), ("completed", "timed_out")):
+        cases = (
+            ("completed", "failure"),
+            ("completed", "cancelled"),
+            ("completed", "skipped"),
+            ("completed", None),
+            ("in_progress", None),
+            ("queued", None),
+            ("completed", "timed_out"),
+            # Inconsistent data must not pass either: a run that is not finished is not green,
+            # whatever its conclusion field says.
+            ("in_progress", "success"),
+            ("queued", "success"),
+            (None, "success"),
+        )
+        for status, conclusion in cases:
             self.assertFalse(check_ci.decide([run(SHA_A, status, conclusion)], SHA_A)[0], (status, conclusion))
 
     def test_the_newest_run_decides(self):

@@ -196,7 +196,23 @@ fn library_path() -> PathBuf {
 
 struct Module {
     factory: ComPtr<IPluginFactory>,
-    _lib: libloading::Library,
+    _lib: Option<libloading::Library>,
+}
+
+/// The same module, linked into this test executable instead of loaded
+/// from the shared library.
+///
+/// A dynamically loaded Rust library carries its own allocator: what it
+/// allocates never passes through this executable's counting allocator, so
+/// a "no allocation" check through `dlopen` would observe nothing. The
+/// adapter's code is therefore also linked statically (the crate is built
+/// as a library too) and driven through the same `GetPluginFactory` and
+/// the same COM interfaces; then every allocation and every free inside
+/// `IAudioProcessor::process` is counted.
+fn static_module() -> Module {
+    // SAFETY: the crate's own factory function; it returns an owned reference.
+    let factory = unsafe { ComPtr::from_raw(mandelbrot_vst3::GetPluginFactory()) }.expect("in-process factory");
+    Module { factory, _lib: None }
 }
 
 fn load_module() -> Module {
@@ -221,7 +237,7 @@ fn load_module() -> Module {
         let get: libloading::Symbol<unsafe extern "system" fn() -> *mut IPluginFactory> =
             lib.get(b"GetPluginFactory\0").expect("GetPluginFactory export");
         let factory = ComPtr::from_raw(get()).expect("factory");
-        Module { factory, _lib: lib }
+        Module { factory, _lib: Some(lib) }
     }
 }
 
@@ -751,6 +767,46 @@ fn the_tie_order_between_queues_and_the_event_list_is_the_documented_one() {
     wrong.at(1524, EventKind::Param { id: P::Attack, plain: wire(P::Attack, 0.5) });
     let (other, _) = render(&quick(), FS, &mut wrong, 2048, &[1024]);
     assert!(other.l[1024..] != want.l[1024..], "the test's tie would not distinguish the orders");
+    // Patch parameters before controllers: at one sample the release time
+    // changes and the pedal comes up. The pedal-held note must release with
+    // the *new* time (parameter first), although the host lists the
+    // controller queue before the parameter queue.
+    let p3 = instantiate(&module);
+    assert_eq!(set_component_state(&p3, &quick()), kResultOk);
+    assert_eq!(activate(&p3, FS, 1024), kResultOk);
+    let mut setup = BlockInput::default();
+    setup.events.push(note_on_event(0, 0, 60, 1, 1.0));
+    setup.points.push((midi_param_id(0, MidiKind::Sustain), 10, 1.0));
+    setup.events.push(note_off_event(20, 0, 60, 1)); // held by the pedal
+    let mut scratch = Stereo::silence(1024);
+    assert_eq!(process_block(&p3.processor, &setup, &mut scratch.l, &mut scratch.r).0, kResultOk);
+    let mut tie = BlockInput::default();
+    tie.points.push((midi_param_id(0, MidiKind::Sustain), 100, 0.0)); // listed first, applied second
+    tie.points.push((P::Release.id(), 100, P::Release.desc().to_normalized(0.5)));
+    let mut got = Stereo::silence(1024);
+    assert_eq!(process_block(&p3.processor, &tie, &mut got.l, &mut got.r).0, kResultOk);
+    let build = |param_first: bool| {
+        let mut t = Timeline::new();
+        t.at(0, EventKind::NoteOn { channel: 0, key: 60, note_id: 1, velocity: 1.0 });
+        t.at(10, EventKind::Sustain { channel: 0, down: true });
+        t.at(20, EventKind::NoteOff { addr: NoteAddr { channel: 0, key: 60, note_id: 1 } });
+        let release = EventKind::Param { id: P::Release, plain: wire(P::Release, 0.5) };
+        let pedal_up = EventKind::Sustain { channel: 0, down: false };
+        if param_first {
+            t.at(1124, release).at(1124, pedal_up);
+        } else {
+            t.at(1124, pedal_up).at(1124, release);
+        }
+        render(&quick(), FS, &mut t, 2048, &[1024]).0
+    };
+    let (param_first, controller_first) = (build(true), build(false));
+    assert!(param_first.l[1024..] != controller_first.l[1024..], "the two orders must differ for this to be a test");
+    assert!(
+        got.l[..] == param_first.l[1024..] && got.r[..] == param_first.r[1024..],
+        "parameters are applied before controllers at one sample"
+    );
+    deactivate(&p3);
+
     // Unsorted points inside the event list are put in time order too.
     let p2 = instantiate(&module);
     assert_eq!(set_component_state(&p2, &quick()), kResultOk);
@@ -1046,8 +1102,33 @@ fn malformed_events_and_overflowing_blocks_fail_closed() {
 }
 
 #[test]
+fn the_allocation_guard_observes_the_statically_linked_adapter() {
+    // Positive control: activation allocates (engine, tables) and the guard sees it.
+    let module = static_module();
+    let p = instantiate(&module);
+    let (r, heap) = alloc_guard::guarded(|| activate(&p, FS, 256));
+    assert_eq!(r, kResultOk);
+    assert!(heap.allocs > 1, "activation must be seen allocating: {heap:?}");
+    let (_, heap) = alloc_guard::guarded(|| deactivate(&p));
+    assert!(heap.frees > 1, "deactivation must be seen freeing: {heap:?}");
+    // And it is the same plugin as the shared library: same audio.
+    let mut t = canonical(&mut performance());
+    let render_with = |module: &Module, t: &mut Timeline| {
+        let p = instantiate(module);
+        assert_eq!(set_component_state(&p, &quick()), kResultOk);
+        assert_eq!(activate(&p, FS, 512), kResultOk);
+        let (out, _) = run(&p.processor, t, 12_000, &[512]);
+        deactivate(&p);
+        out
+    };
+    let a = render_with(&module, &mut t);
+    let b = render_with(&load_module(), &mut t);
+    assert!(a.bit_equal(&b) && a.peak() > 0.01);
+}
+
+#[test]
 fn process_does_not_allocate_or_free_under_worst_case_load() {
-    let module = load_module();
+    let module = static_module();
     let p = instantiate(&module);
     let worst = ParamValues::default().with(P::Depth, 5.0).with(P::RatioLfoAmount, 0.5).with(P::DepthLfoAmount, 2.0).with(P::Release, 0.05);
     assert_eq!(set_component_state(&p, &worst), kResultOk);

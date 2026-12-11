@@ -360,6 +360,30 @@ fn the_sustain_pedal_defers_releases_on_its_own_channel_only() {
     pedal(&mut e, 0, false);
     pedal(&mut e, 0, true);
     assert_eq!(e.active_voices(), 0);
+    pedal(&mut e, 0, false);
+    // Two channels, both pedals down, both holding released keys: lifting one
+    // pedal releases that channel's notes and leaves the other channel's alone.
+    pedal(&mut e, 2, true);
+    pedal(&mut e, 9, true);
+    for (channel, key) in [(2u8, 40u8), (2, 43), (9, 40), (9, 47)] {
+        on(&mut e, channel, key, ANY, 0.8);
+    }
+    run(&mut e, 300);
+    for (channel, key) in [(2i16, 40i16), (2, 43), (9, 40), (9, 47)] {
+        off(&mut e, channel, key, ANY);
+    }
+    run(&mut e, 2_000);
+    assert_eq!(e.active_voices(), 4, "both pedals hold");
+    pedal(&mut e, 9, false);
+    run(&mut e, 2_000);
+    assert_eq!(
+        voices(&e).iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(),
+        vec![(2, 40), (2, 43)],
+        "channel 9 released; channel 2 is still held by its own pedal"
+    );
+    pedal(&mut e, 2, false);
+    run(&mut e, 2_000);
+    assert_eq!(e.active_voices(), 0);
 }
 
 #[test]
@@ -454,6 +478,31 @@ fn ledger_saturation_is_an_explicit_panic_not_a_misrouted_note() {
     assert_eq!(e.active_voices(), 0);
     let m = e.take_meter();
     assert_eq!(m.ledger_overflows, 1, "and reported through the meter");
+
+    // The panic is scoped to the overflowing channel when that is enough:
+    // other channels keep their notes and their ownership.
+    let mut e = engine(FS, &patch());
+    for key in 0..120u8 {
+        on(&mut e, 0, key, ANY, 0.8);
+    }
+    for key in 60..68u8 {
+        on(&mut e, 1, key, ANY, 0.8); // the newest notes: they hold voices
+    }
+    run(&mut e, 2_000);
+    assert_eq!((e.bank().held_notes(), e.bank().stats.ledger_overflows), (LEDGER_CAPACITY, 0));
+    on(&mut e, 0, 127, ANY, 0.8);
+    assert_eq!(e.bank().stats.ledger_overflows, 1);
+    let mut sounding: Vec<(u8, u8)> = voices(&e).iter().map(|v| (v.0, v.1)).collect();
+    sounding.sort();
+    let mut expected: Vec<(u8, u8)> = vec![(0, 127)];
+    expected.extend((60..68u8).map(|k| (1, k)));
+    assert_eq!(sounding, expected, "channel 1's eight notes survive a channel-0 overflow");
+    assert_eq!(e.bank().held_notes(), 9, "eight notes of channel 1 and the new note");
+    for key in 60..68i16 {
+        off(&mut e, 1, key, ANY);
+    }
+    run(&mut e, 2_000);
+    assert_eq!(keys(&e), vec![127], "and they are still released by their own offs");
 
     // When the full ledger belongs to other channels, the panic is global.
     let mut e = engine(FS, &patch());
