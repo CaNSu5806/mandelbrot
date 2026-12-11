@@ -411,6 +411,8 @@ pub struct SharedMeter {
     /// Sequence lock over everything but the peaks: odd while a publish is
     /// writing.
     guard: AtomicU32,
+    /// The publish counter the reader returned last (reader side only).
+    taken: AtomicU32,
 }
 
 impl Default for SharedMeter {
@@ -433,6 +435,7 @@ impl Default for SharedMeter {
             note_ends_dropped: AtomicU32::new(0),
             seq: AtomicU32::new(0),
             guard: AtomicU32::new(0),
+            taken: AtomicU32::new(0),
         }
     }
 }
@@ -440,7 +443,8 @@ impl Default for SharedMeter {
 impl SharedMeter {
     /// How often [`take`](Self::take) re-reads when a publish got in the
     /// way. A publish takes some tens of nanoseconds and happens once per
-    /// audio block, so even a second collision in a row is not expected.
+    /// audio block, so even a second collision in a row is not expected,
+    /// unless the audio thread lost the processor in the middle of one.
     const READ_ATTEMPTS: usize = 64;
 
     /// Audio thread: publishes one block's measurements. Peaks accumulate
@@ -474,15 +478,19 @@ impl SharedMeter {
 
     /// Editor: reads the accumulated window, starts a new one, and returns
     /// the publish counter. Everything but the peaks comes from one block
-    /// (the peaks are the largest since the last call). Never waits for the
-    /// audio thread: it re-reads when a publish got in the way, a bounded
-    /// number of times.
+    /// (the peaks are the largest since the last call).
+    ///
+    /// Never waits for the audio thread. If that thread was interrupted in
+    /// the middle of a publish there is no complete set to read: the call
+    /// then returns the counter of the previous reading (and an empty
+    /// meter), which every caller already treats as "nothing new", and
+    /// leaves the peaks where they are for the next call.
     pub fn take(&self) -> (Meter, u32) {
         let f = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Acquire));
-        let mut m = Meter::default();
+        let mut reading = None;
         for _ in 0..Self::READ_ATTEMPTS {
             let before = self.guard.load(Ordering::Acquire);
-            m = Meter {
+            let m = Meter {
                 peak_l: 0.0,
                 peak_r: 0.0,
                 pre_peak: 0.0,
@@ -499,14 +507,20 @@ impl SharedMeter {
                 note_ends_dropped: self.note_ends_dropped.load(Ordering::Acquire),
             };
             if before % 2 == 0 && self.guard.load(Ordering::Acquire) == before {
+                reading = Some(m);
                 break;
             }
             std::hint::spin_loop();
         }
+        let Some(mut m) = reading else {
+            return (Meter::default(), self.taken.load(Ordering::Relaxed));
+        };
         m.peak_l = f32::from_bits(self.peak_l.swap(0f32.to_bits(), Ordering::Relaxed));
         m.peak_r = f32::from_bits(self.peak_r.swap(0f32.to_bits(), Ordering::Relaxed));
         m.pre_peak = f32::from_bits(self.pre_peak.swap(0f32.to_bits(), Ordering::Relaxed));
-        (m, self.seq.load(Ordering::Acquire))
+        let seq = self.seq.load(Ordering::Acquire);
+        self.taken.store(seq, Ordering::Relaxed);
+        (m, seq)
     }
 
     pub fn seq(&self) -> u32 {
@@ -558,8 +572,14 @@ mod tests {
         let mut mixed = 0u32;
         let mut distinct = std::collections::BTreeSet::new();
         let started = std::time::Instant::now();
+        let mut last = 0;
         while started.elapsed() < std::time::Duration::from_millis(400) {
-            let (m, _) = meter.take();
+            let (m, seq) = meter.take();
+            if seq == last {
+                // Nothing new (or no complete set this time): by contract the meter is not used.
+                continue;
+            }
+            last = seq;
             let n = m.voices;
             distinct.insert(n);
             let same = m.fundamental == n as f32

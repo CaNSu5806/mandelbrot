@@ -116,7 +116,8 @@ limitations is not.
   restored one. At rest the store, the engine and the editor agree.
 * Telemetry: `SharedMeter` (atomics under a sequence lock), published once per block, read by the editor at most
   once per frame. Everything but the peaks belongs to one block; the peaks are the largest since the last reading.
-  The reader never waits for the audio thread.
+  The reader never waits for the audio thread: if that thread lost the processor in the middle of a publish, the
+  reader reports "nothing new" for that frame and the editor keeps its previous reading.
 * CLAP `tail.get` may be called on the host's main thread while the audio thread processes: it reads a word the
   audio thread publishes after every block, never the engine.
 

@@ -21,7 +21,7 @@ The name is a mathematical theme. Mandelbrot does not compute the Mandelbrot set
 > repository is a measurement, not a judgement. What is verified, and what is not yet, is listed in
 > [PROGRESS.md](PROGRESS.md) and [docs/verification/](docs/verification/README.md).
 
-![The editor embedded in an X11 host window](docs/verification/screenshots/editor-embedded-x11-900x600.png)
+![The editor, embedded in rawDAWg's plugin window (CLAP, Linux)](docs/verification/screenshots/rawdawg-clap-2-editor-opened.png)
 
 ## What it does
 
