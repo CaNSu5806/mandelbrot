@@ -1,0 +1,45 @@
+[workspace]
+resolver = "2"
+members = ["crates/core"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/rawdawg-audio/mandelbrot"
+authors = ["Leonardo Araujo"]
+publish = false
+
+[workspace.dependencies]
+mb-core = { path = "crates/core", package = "mandelbrot-core" }
+mb-editor = { path = "crates/editor", package = "mandelbrot-editor" }
+serde = "=1.0.230"
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
+hound = "=3.5.1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "allow"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+# Style lints that fight index-heavy DSP and measurement code.
+needless_range_loop = "allow"
+manual_is_multiple_of = "allow"
+manual_range_contains = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+debug = false
+strip = "debuginfo"
+
+[profile.dev]
+opt-level = 1
+
+[profile.test]
+opt-level = 2
