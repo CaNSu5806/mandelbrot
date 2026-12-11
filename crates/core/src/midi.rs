@@ -11,6 +11,8 @@ pub const CHANNELS: usize = 16;
 /// Events admitted per processing block, automation included. A block that
 /// carries more is an overflow (see [`EventBuffer`] and `Engine::process_block`).
 pub const MAX_EVENTS: usize = 4096;
+/// Buckets of the event sort: one per sample position of the largest block (8192), plus one.
+pub const SORT_BUCKETS: usize = 8193;
 /// Pitch-bend range in semitones, fixed (no RPN negotiation).
 pub const BEND_RANGE: f64 = 2.0;
 
@@ -172,6 +174,9 @@ pub fn decode_midi1(data: [u8; 3]) -> Option<EventKind> {
 #[derive(Debug)]
 pub struct EventBuffer {
     events: Vec<TimedEvent>,
+    /// Scratch for [`sort_by_offset`](Self::sort_by_offset).
+    scratch: Vec<TimedEvent>,
+    counts: Box<[u32]>,
     overflowed: bool,
     finals: [Option<f64>; PARAM_COUNT],
     malformed: u32,
@@ -186,7 +191,14 @@ impl Default for EventBuffer {
 impl EventBuffer {
     /// Allocates the buffer. Not for the audio thread.
     pub fn new() -> EventBuffer {
-        EventBuffer { events: Vec::with_capacity(MAX_EVENTS), overflowed: false, finals: [None; PARAM_COUNT], malformed: 0 }
+        EventBuffer {
+            events: Vec::with_capacity(MAX_EVENTS),
+            scratch: Vec::with_capacity(MAX_EVENTS),
+            counts: vec![0; SORT_BUCKETS].into_boxed_slice(),
+            overflowed: false,
+            finals: [None; PARAM_COUNT],
+            malformed: 0,
+        }
     }
 
     /// Empties the buffer for the next block. No allocation or deallocation.
@@ -229,27 +241,35 @@ impl EventBuffer {
     }
 
     /// Orders the events by sample offset, keeping the push order of events
-    /// that share an offset. In place: the sort key (offset, push index) is
-    /// unique, so the allocation-free unstable sort is stable. Bounded by
-    /// [`MAX_EVENTS`]. For protocols that deliver several streams (VST3).
+    /// that share an offset (a stable counting sort over the block's sample
+    /// positions). For protocols that deliver several streams (VST3: one
+    /// queue per parameter plus the event list). Linear in the number of
+    /// events plus [`SORT_BUCKETS`]; uses only memory allocated in
+    /// [`EventBuffer::new`]. Offsets past the largest block share the last
+    /// bucket, in push order.
     pub fn sort_by_offset(&mut self) {
         // Already ordered is the common case and costs one pass.
         if self.events.windows(2).all(|w| w[0].offset <= w[1].offset) {
             return;
         }
-        // Tag each event with its index in the spare high bits of nothing:
-        // offsets are at most 2^32-1 and indices below 4096, so a u64 key
-        // built on the fly needs the index, which the slice position gives
-        // only before sorting. Insertion sort keeps equal offsets in order
-        // without any extra storage and is bounded by MAX_EVENTS².
-        for i in 1..self.events.len() {
-            let e = self.events[i];
-            let mut j = i;
-            while j > 0 && self.events[j - 1].offset > e.offset {
-                self.events[j] = self.events[j - 1];
-                j -= 1;
-            }
-            self.events[j] = e;
+        let bucket = |e: &TimedEvent| (e.offset as usize).min(SORT_BUCKETS - 1);
+        self.counts.fill(0);
+        for e in self.events.iter() {
+            self.counts[bucket(e)] += 1;
+        }
+        // Prefix sums: where each bucket starts.
+        let mut start = 0u32;
+        for c in self.counts.iter_mut() {
+            let n = *c;
+            *c = start;
+            start += n;
+        }
+        self.scratch.clear();
+        self.scratch.extend_from_slice(&self.events);
+        for e in self.scratch.iter() {
+            let slot = &mut self.counts[bucket(e)];
+            self.events[*slot as usize] = *e;
+            *slot += 1;
         }
     }
 
@@ -401,18 +421,39 @@ mod tests {
     fn sorting_is_stable_for_equal_offsets() {
         let mut b = EventBuffer::new();
         let ev = |k: u8| EventKind::NoteOn { channel: 0, key: k, note_id: ANY, velocity: 1.0 };
-        for (offset, key) in [(5, 0), (1, 1), (5, 2), (0, 3), (1, 4), (5, 5), (0, 6)] {
+        for (offset, key) in [(5, 0), (1, 1), (5, 2), (0, 3), (1, 4), (5, 5), (0, 6), (9_000_000, 7), (8192, 8), (20_000, 9)] {
             b.push(offset, ev(key));
         }
         b.sort_by_offset();
-        let order: Vec<(u32, u8)> = b
-            .events()
-            .iter()
-            .map(|e| match e.kind {
-                EventKind::NoteOn { key, .. } => (e.offset, key),
-                _ => unreachable!(),
-            })
-            .collect();
-        assert_eq!(order, vec![(0, 3), (0, 6), (1, 1), (1, 4), (5, 0), (5, 2), (5, 5)]);
+        let order = |b: &EventBuffer| -> Vec<(u32, u8)> {
+            b.events()
+                .iter()
+                .map(|e| match e.kind {
+                    EventKind::NoteOn { key, .. } => (e.offset, key),
+                    _ => unreachable!(),
+                })
+                .collect()
+        };
+        // Offsets at or past 8192 (outside any block) keep their push order at the end.
+        assert_eq!(order(&b), vec![(0, 3), (0, 6), (1, 1), (1, 4), (5, 0), (5, 2), (5, 5), (9_000_000, 7), (8192, 8), (20_000, 9)]);
+        // A full buffer of interleaved streams: equal to the standard library's stable sort, without allocating.
+        let mut b = EventBuffer::new();
+        let (events_cap, scratch_cap) = (b.events.capacity(), b.scratch.capacity());
+        let mut state = 12345u32;
+        for i in 0..MAX_EVENTS {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            b.push((state >> 20) % 8192, ev((i % 128) as u8));
+        }
+        let mut want = b.events().to_vec();
+        want.sort_by_key(|e| e.offset);
+        b.sort_by_offset();
+        assert_eq!(b.events(), &want[..]);
+        assert_eq!((b.events.capacity(), b.scratch.capacity()), (events_cap, scratch_cap), "sorting never grows a buffer");
+        // Sorting an already sorted or empty buffer changes nothing.
+        b.sort_by_offset();
+        assert_eq!(b.events(), &want[..]);
+        b.clear();
+        b.sort_by_offset();
+        assert!(b.is_empty());
     }
 }

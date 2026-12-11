@@ -83,8 +83,8 @@ pub static FACTORY: [FactoryPreset; 12] = [
     },
     FactoryPreset {
         name: "Hollow Signal",
-        description: "A few widely spaced odd partials, nearly mono. A plain lead or bass that sits in a mix.",
-        values: [2.0, 3.0, 0.0, 0.1, 0.4, 0.0, 0.1, -12.0, 0.01, 0.3, 0.6, 0.3, 0.7, 0.5, 0.2, 0.0, 0.35, 0.0],
+        description: "Three widely spaced partials (1, 3, 9) with a soft attack, nearly mono. A hollow lead or bass that sits in a mix.",
+        values: [2.0, 3.0, 0.0, 0.0, 0.8, 0.25, 0.1, -12.0, 0.07, 0.7, 0.45, 0.9, 0.7, 0.5, 0.2, 0.0, 0.35, 0.0],
     },
     FactoryPreset {
         name: "Alien Choir",

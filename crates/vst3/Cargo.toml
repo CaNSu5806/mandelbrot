@@ -1,0 +1,31 @@
+[package]
+name = "mandelbrot-vst3"
+description = "Mandelbrot VST3 plugin (thin instrument adapter over the core engine and shared editor)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+name = "mandelbrot_vst3"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+mb-core.workspace = true
+mb-editor.workspace = true
+vst3 = "=0.3.0"
+
+[dev-dependencies]
+libloading = "=0.9.1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb = "=0.14.0"
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows-sys = { version = "=0.101.0", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi"] }
+
+[lints]
+workspace = true

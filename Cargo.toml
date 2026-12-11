@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/editor", "crates/clap"]
+members = ["crates/core", "crates/editor", "crates/clap", "crates/vst3", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
