@@ -113,6 +113,8 @@ pub struct Meter {
     pub depth: f32,
     /// Ratio now: smoothed value plus LFO, clamped.
     pub ratio: f32,
+    /// Sample rate the engine is running at, in hertz.
+    pub sample_rate: f32,
     /// Non-finite samples replaced by silence. Stays 0 with clean input.
     pub faults: u32,
     /// Voices cut to make room.
@@ -653,6 +655,7 @@ impl Engine {
             fundamental,
             depth: self.depth_now.clamp(0.0, MAX_DEPTH) as f32,
             ratio: self.ratio_now as f32,
+            sample_rate: self.spec.sample_rate as f32,
             faults: self.faults,
             steals,
             ledger_overflows,

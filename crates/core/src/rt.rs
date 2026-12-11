@@ -398,6 +398,7 @@ pub struct SharedMeter {
     fundamental: AtomicU32,
     depth: AtomicU32,
     ratio: AtomicU32,
+    sample_rate: AtomicU32,
     faults: AtomicU32,
     steals: AtomicU32,
     ledger_overflows: AtomicU32,
@@ -420,6 +421,7 @@ impl Default for SharedMeter {
             fundamental: zero(),
             depth: zero(),
             ratio: zero(),
+            sample_rate: zero(),
             faults: AtomicU32::new(0),
             steals: AtomicU32::new(0),
             ledger_overflows: AtomicU32::new(0),
@@ -447,6 +449,7 @@ impl SharedMeter {
         self.fundamental.store(m.fundamental.to_bits(), Ordering::Relaxed);
         self.depth.store(m.depth.to_bits(), Ordering::Relaxed);
         self.ratio.store(m.ratio.to_bits(), Ordering::Relaxed);
+        self.sample_rate.store(m.sample_rate.to_bits(), Ordering::Relaxed);
         self.faults.store(m.faults, Ordering::Relaxed);
         self.steals.store(m.steals, Ordering::Relaxed);
         self.ledger_overflows.store(m.ledger_overflows, Ordering::Relaxed);
@@ -468,6 +471,7 @@ impl SharedMeter {
             fundamental: f(&self.fundamental),
             depth: f(&self.depth),
             ratio: f(&self.ratio),
+            sample_rate: f(&self.sample_rate),
             faults: self.faults.load(Ordering::Relaxed),
             steals: self.steals.load(Ordering::Relaxed),
             ledger_overflows: self.ledger_overflows.load(Ordering::Relaxed),
