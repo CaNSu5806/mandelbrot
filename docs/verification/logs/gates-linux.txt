@@ -1,0 +1,55 @@
+commit 77a03a2920df58946c875d3cde87aeb2468460ed, 2026-12-11T22:57Z, WSL2 Ubuntu 22.04, X11 through WSLg, software OpenGL
+
+$ cargo fmt --all -- --check
+exit 0
+
+$ cargo clippy --workspace --all-targets --locked -- -D warnings
+    Checking mandelbrot-vst3 v0.1.0 (<repo>/crates/vst3)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.17s
+exit 0
+
+$ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+    Checking mandelbrot-vst3 v0.1.0 (<repo>/crates/vst3)
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.15s
+exit 0
+
+$ MB_REQUIRE_DISPLAY=1 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --no-fail-fast   (full output: cargo-test-linux.txt)
+186 passed, 0 failed
+exit 0
+$ python3 scripts/check_test_inventory.py docs/verification/logs/cargo-test-linux.txt
+all 17 test targets ran and passed (186 tests in them)
+
+$ cargo build --workspace --release --locked
+   Compiling mandelbrot-clap v0.1.0 (<repo>/crates/clap)
+    Finished `release` profile [optimized] target(s) in 0.84s
+exit 0
+
+$ cargo deny check licenses sources
+   │      ━━━━━━━ unmatched license allowance
+
+licenses ok, sources ok
+exit 0
+
+$ cargo xtask package
+9acca458a833c9ccc7d1366f69252ca3923f6bbe8cb8e9687a93cd6081e2c231  Mandelbrot.clap
+95e15612159ddfc4a45d82876f7fcefef35dcde7a0568c00ee1d9faa22e0c261  Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so
+63cc67a65d453175cf1fcf886f39d328b87bd7680d8fa54702ae5ad3497d92af  THIRD-PARTY-NOTICES.md
+exit 0
+
+$ (cd dist/mandelbrot-0.1.0-linux-x86_64 && sha256sum -c SHA256SUMS)
+INSTALL.txt: OK
+LICENSE: OK
+Mandelbrot.clap: OK
+Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so: OK
+THIRD-PARTY-NOTICES.md: OK
+
+$ cargo xtask abi-smoke --package dist/mandelbrot-0.1.0-linux-x86_64 --expect-version 0.1.0   (full output: abi-smoke-linux.txt)
+ABI smoke test passed
+exit 0
+
+$ python3 scripts/test_release_scripts.py --package
+Ran 40 tests in 2.452s
+
+OK
+exit 0
+

@@ -114,9 +114,10 @@ More: [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Using it in a host
 
 - **rawDAWg:** install, then Settings → Plugins → scan; put Mandelbrot on a channel as its instrument (CLAP or
-  VST3). The CLAP version receives pitch bend and the sustain pedal; rawDAWg does not deliver them to VST3
-  instruments, and its offline export does not run third-party plugins (so an exported file has silence where
-  Mandelbrot played). Details: [docs/verification/rawdawg.md](docs/verification/rawdawg.md).
+  VST3). Its offline export does not run third-party plugins, so an exported file has silence where Mandelbrot
+  played (confirmed by running it). According to rawDAWg's source, pitch bend and the sustain pedal reach the CLAP
+  version only; a VST3 instrument gets neither there. What was exercised in rawDAWg and what was not:
+  [docs/verification/rawdawg.md](docs/verification/rawdawg.md).
 - **Other hosts:** add it as an instrument, play it from a MIDI track or keyboard. All 18 parameters are automatable.
   To use it with Event Horizon, put Event Horizon on the same track as an insert after Mandelbrot, or on a bus and
   send to it.

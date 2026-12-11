@@ -108,9 +108,10 @@ Hard bounds per sample: 12 smoothing steps, 2 sines, at most 126 tree updates an
 16 × (63 phase advances + at most 63 table reads + one envelope step), 16 tail steps. Per event: at most one pass over
 the 128-entry ledger and the 16 voices. Nothing recurses and nothing grows.
 
-Measured cost: `docs/verification/bench.md`. First measurement on the development machine (i7-12650H under WSL2,
-48 kHz, 128-frame blocks, 16 voices × 63 partials all sounding): mean 14.5 % of the block time, p99 22 %; with both
-LFOs moving every table every sample: mean 22 %, p99 33 %.
+Measured cost: `docs/verification/bench.md`. On the development machine (i7-12650H under WSL2, 48 kHz, 128-frame
+blocks, 16 voices × 63 partials all sounding): mean 15 % of the block time, p99 22 %; with both LFOs moving every
+table every sample: mean 24 %, p99 32 %. The amplitude floors of "Denormal safety" did not change the mean (about
+390 µs per block before and after).
 
 ## Denormal safety
 

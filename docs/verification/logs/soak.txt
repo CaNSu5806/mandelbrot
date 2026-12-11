@@ -1,0 +1,10 @@
+soak: 30 minutes, Mandelbrot 0.1.0, 12th Gen Intel(R) Core(TM) i7-12650H on linux 5.15.167.4-microsoft-standard-WSL2
+  15 rounds, 35745 blocks, 0.3 hours of audio, peak 0.9859, resident set 3132 KiB
+  30 rounds, 83119 blocks, 0.8 hours of audio, peak 0.9859, resident set 3132 KiB
+  45 rounds, 132644 blocks, 1.2 hours of audio, peak 0.9859, resident set 3132 KiB
+  60 rounds, 180328 blocks, 1.7 hours of audio, peak 0.9859, resident set 3132 KiB
+  75 rounds, 225868 blocks, 2.1 hours of audio, peak 0.9889, resident set 3132 KiB
+  90 rounds, 272501 blocks, 2.5 hours of audio, peak 0.9889, resident set 3132 KiB
+soak finished: 90 engine instances, 272501 blocks, 434081840 frames, largest output peak 0.9889 (ceiling 0.99), largest pre-ceiling peak 1.525, 2295481 steals
+resident set growth after warm-up: 0 KiB
+no invariant violation: every sample finite and at or below the ceiling, fault count 0, no overflow counters

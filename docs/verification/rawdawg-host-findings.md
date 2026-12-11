@@ -6,14 +6,24 @@ Reference host: rawDAWg, `rawdawg-audio/rawDAWg`. Read at `ca709fdfd2c4f1494c08c
 behaviour). Line references below hold for both. The checkout was only read; nothing in it was edited, built or
 committed by this project.
 
-Each section says how the fact was established: **read from source** (not yet exercised) or **confirmed by running**
-(with the command). Nothing here is specific to Mandelbrot, and Mandelbrot contains no code path that depends on
-rawDAWg.
+Each section says how the fact was established: **read from source** (not exercised) or **confirmed by running**
+(the runs are in [rawdawg.md](rawdawg.md) and [logs/rawdawg-journey.txt](logs/rawdawg-journey.txt), made with the
+owner's unmodified release build of `ef18f64`). Nothing here is specific to Mandelbrot, and Mandelbrot contains no
+code path that depends on rawDAWg.
 
 ## 1. Offline export and `--headless-render` do not run third-party plugins
 
-Status: **read from source** at both SHAs; the run that confirms it for an instrument is recorded in
-[rawdawg.md](rawdawg.md).
+Status: **confirmed by running** (`ef18f64`), and read from source at both SHAs.
+
+```text
+rawdawg --headless-render base.rawdawg         --output base.wav --mode pattern --tail 2   → peak 0.340   (rawDAWg's own synth)
+rawdawg --headless-render offline-clap.rawdawg --output clap.wav --mode pattern --tail 2   → peak 0.000   (Mandelbrot, CLAP)
+rawdawg --headless-render offline-vst3.rawdawg --output vst3.wav --mode pattern --tail 2   → peak 0.000   (Mandelbrot, VST3)
+```
+
+All three exit 0 and print no warning; the two Mandelbrot files are byte-identical silence. The same two projects
+opened in the GUI play Mandelbrot at level (master meter, and the plugin's own meters at about −11 dB), so the plugin
+and the projects are sound: the offline path leaves the instrument out.
 
 * `crates/audio-engine/src/offline.rs:143-145` compiles the project with an empty externals map;
   `crates/audio-engine/src/plan.rs:491-500` calls `compile_with(…, &mut crate::externals::NoExternals)`;
@@ -105,3 +115,51 @@ bare ID (no `clap:` prefix). `"state": null` means plugin defaults. Blobs over 1
   On Windows the configuration directory comes from the known-folder API, **not** from the `APPDATA` variable, so an
   environment variable cannot redirect it; `--catalog FILE` isolates the catalogue only.
 * With `--no-audio` plugins are instantiated but never activated or processed.
+
+## 6. Parameter values are carried as 32-bit floats
+
+Status: **confirmed by running**, and read from source (`set_param(&mut self, id, normalized: f32)` in
+`crates/plugin-host/src/clap.rs:727, 1046` and `vst3.rs:1383, 1772`).
+
+* Dragging Depth in the host's parameter list to 4.5 of 5 stores **4.4999998807907104** in the plugin
+  (`f32(0.9) × 5`), in both formats.
+* VST3 only: an edit made **in the plugin's editor** (`performEdit` with the normalized `f64` 0.38, Depth 1.9)
+  reaches the processor through the host as `f32(0.38)`: the processor holds 1.899999976158142 while the controller,
+  which made the edit, holds 1.9. A project saved at that moment contains both numbers (component state and
+  controller state). On reload the controller takes the component's value (`setComponentState`), so the two agree
+  again. With CLAP the plugin's own edit does not pass through the host, and the saved value is exactly 1.9.
+
+The difference is 2.4e-8 of the range and not audible. It is recorded because VST3 parameter values are `double`
+and a host that narrows them makes "the value I typed" and "the value that is saved" differ in the last digits.
+
+**Minimal reproduction (any VST3 plugin with a `double` parameter):** set a parameter from the plugin's editor to a
+value that is not representable as a 32-bit float (0.38 normalized), save the project, decode
+`vst3_component_b64` and `vst3_controller_b64`.
+
+## 7. `--screenshot` does not exit while a plugin window is open
+
+Status: **confirmed by running**. `rawdawg --open <project> --ui-preset advanced --screenshot out.png
+--screenshot-delay-ms 16000`, with the plugin window opened (by a click on "Open plugin window") before the delay
+elapses: the screenshot is written, then the log repeats `screenshot was not delivered by the rendering backend`
+(`crates/app/src/ui/mod.rs:3022`) every frame and the process does not exit. Without a plugin window open it exits
+0 after the screenshot. A verification aid of the host, not a hosting defect; the journey here uses `XGetImage`
+instead and ends the process itself.
+
+## 8. What the journey confirmed about hosting (by running)
+
+* The scanner classifies both builds as an instrument with an editor, reads name, vendor and version, and
+  quarantines nothing.
+* A project that names the plugin and carries its state restores that state on load (CLAP `state.load`; VST3
+  `setState` on the component and `setComponentState` on the controller): the host's list shows the saved values.
+* Parameter text comes from the plugin (`value_to_text` / `getParamStringByValue`).
+* The editor is embedded in a host-owned X11 window (`Mandelbrot — Synth`, child window of the plugin) and can be
+  opened in both formats; pointer input reaches it.
+* An edit in the editor is noticed by the host in both formats (CLAP by polling `get_value`, VST3 through
+  `performEdit`): the list follows, the project becomes unsaved, the edit is undoable.
+* A drag in the host's list reaches the plugin and its open editor in both formats.
+* Pattern notes reach the instrument while the transport runs, and its output reaches the channel's mixer strip, an
+  insert effect on that strip, and the master.
+* File › Save writes the plugin's state into `project.json`; reopening restores it.
+
+Not confirmed by running (still **read from source** only): everything in sections 2 and 3 about pitch bend,
+controllers, note IDs, panic, timers and `reset`.

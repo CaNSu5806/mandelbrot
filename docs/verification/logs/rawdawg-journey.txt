@@ -1,0 +1,78 @@
+plugin built from commit 77a03a2920df58946c875d3cde87aeb2468460ed (dist/mandelbrot-0.1.0-linux-x86_64); journey scripts as committed with this log
+
+$ <rawDAWg>/target/release/rawdawg --version
+$ git -C <rawDAWg> rev-parse HEAD
+host: rawdawg 0.1.0, checkout ef18f646401d3482074f7ade084bb3d475c84aef
+
+== 1. install into the scratch plugin folders and scan
+$ cargo xtask install --from <mandelbrot>/dist/mandelbrot-0.1.0-linux-x86_64 --clap-dir <scratch>/home/.clap --vst3-dir <scratch>/home/.vst3
+  ok   cargo xtask install into scratch folders (d-683c-495d-a3da-e7a6207711da/scratchpad/journey-final/home/.clap --vst3-dir <scratch>/home/.vst3`)
+$ <rawDAWg>/target/release/rawdawg --scan-plugins --catalog <scratch>/catalog.json
+  scanned clap com.leo-aa88.event-horizon 'Event Horizon' 0.1.0 vendor leo-aa88 instrument=False effect=True gui=True
+  scanned clap com.leo-aa88.mandelbrot 'Mandelbrot' 0.1.0 vendor leo-aa88 instrument=True effect=False gui=True
+  scanned vst3 7F68D91F9BEB4C7292F650C3A016EF83 'Mandelbrot' 0.1.0 vendor leo-aa88 instrument=True effect=False gui=True
+  ok   nothing quarantined
+  ok   clap Mandelbrot is an instrument with an editor
+  ok   vst3 Mandelbrot is an instrument with an editor
+  ok   Event Horizon scanned as an effect
+
+== projects: rawDAWg's demo with Mandelbrot as the instrument, state depth 4.0 (the default is 3.0)
+
+== 2. offline render (host finding: third-party instruments are left out)
+$ <rawDAWg>/target/release/rawdawg --headless-render <scratch>/projects/base.rawdawg --output <scratch>/base.wav --mode pattern --tail 2
+  rendered 192000 frames at 48000 Hz to <scratch>/base.wav (peak 0.340, clipped 0, nonfinite blocks 0, dropped events 0, 219.8x realtime)
+  ok   headless render of base exits 0
+$ <rawDAWg>/target/release/rawdawg --headless-render <scratch>/projects/offline-clap.rawdawg --output <scratch>/offline-clap.wav --mode pattern --tail 2
+  rendered 192000 frames at 48000 Hz to <scratch>/offline-clap.wav (peak 0.000, clipped 0, nonfinite blocks 0, dropped events 0, 628.7x realtime)
+  ok   headless render of offline-clap exits 0
+$ <rawDAWg>/target/release/rawdawg --headless-render <scratch>/projects/offline-vst3.rawdawg --output <scratch>/offline-vst3.wav --mode pattern --tail 2
+  rendered 192000 frames at 48000 Hz to <scratch>/offline-vst3.wav (peak 0.000, clipped 0, nonfinite blocks 0, dropped events 0, 640.9x realtime)
+  ok   headless render of offline-vst3 exits 0
+  ok   the native synth is in the offline render (peak 0.34)
+  FINDING: offline render with Mandelbrot as the instrument is silent, exit 0, no warning (clap peak 0.0, vst3 peak 0.0)
+
+== 3. clap: open with saved state, open the editor, edit in the editor, play, save
+  movewin: 'Mandelbrot — Synth' rests at (906, 507)
+  ok   rawDAWg driven through live-clap.rawdawg (advanced)
+  ok   master meter is dark before playback (0 lit pixels)
+  ok   master meter shows level while the pattern plays Mandelbrot (1286 lit pixels)
+  ok   the editor's tree view changed with the Depth drag
+  ok   the project was saved by the host (revision 1)
+  ok   the saved plugin state holds the editor's edit (depth {'clap_state_b64': 1.9})
+
+== 4. clap: reopen, check the editor, edit in the host's parameter list, save
+  movewin: 'Mandelbrot — Synth' rests at (906, 507)
+  ok   rawDAWg driven through live-clap.rawdawg (advanced)
+  ok   after reopening, the editor's tree view is the one saved (not the default, not the original state)
+  ok   the editor's tree view follows the host's parameter change
+  ok   the saved plugin state holds the host's edit (revision 2, depth {'clap_state_b64': 4.4999998807907104})
+  saved depth after the editor edit: {'clap_state_b64': 1.9}; after the host edit: {'clap_state_b64': 4.4999998807907104}
+
+== 5. clap: Mandelbrot through Event Horizon as an insert
+  ok   rawDAWg driven through routed-clap.rawdawg (mixer)
+  ok   insert strip (after Event Horizon): dark when idle, level while playing (0 -> 1944 lit pixels)
+  ok   master strip: dark when idle, level while playing (0 -> 1944 lit pixels)
+
+== 3. vst3: open with saved state, open the editor, edit in the editor, play, save
+  movewin: 'Mandelbrot — Synth' rests at (906, 507)
+  ok   rawDAWg driven through live-vst3.rawdawg (advanced)
+  ok   master meter is dark before playback (0 lit pixels)
+  ok   master meter shows level while the pattern plays Mandelbrot (1306 lit pixels)
+  ok   the editor's tree view changed with the Depth drag
+  ok   the project was saved by the host (revision 1)
+  ok   the saved plugin state holds the editor's edit (depth {'vst3_component_b64': 1.899999976158142, 'vst3_controller_b64': 1.9})
+
+== 4. vst3: reopen, check the editor, edit in the host's parameter list, save
+  movewin: 'Mandelbrot — Synth' rests at (906, 507)
+  ok   rawDAWg driven through live-vst3.rawdawg (advanced)
+  ok   after reopening, the editor's tree view is the one saved (not the default, not the original state)
+  ok   the editor's tree view follows the host's parameter change
+  ok   the saved plugin state holds the host's edit (revision 2, depth {'vst3_component_b64': 4.4999998807907104, 'vst3_controller_b64': 4.4999998807907104})
+  saved depth after the editor edit: {'vst3_component_b64': 1.899999976158142, 'vst3_controller_b64': 1.9}; after the host edit: {'vst3_component_b64': 4.4999998807907104, 'vst3_controller_b64': 4.4999998807907104}
+
+== 5. vst3: Mandelbrot through Event Horizon as an insert
+  ok   rawDAWg driven through routed-vst3.rawdawg (mixer)
+  ok   insert strip (after Event Horizon): dark when idle, level while playing (0 -> 1952 lit pixels)
+  ok   master strip: dark when idle, level while playing (0 -> 1952 lit pixels)
+
+PASSED: 0 failed checks

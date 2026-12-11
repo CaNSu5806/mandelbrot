@@ -86,6 +86,13 @@ rustup target add x86_64-pc-windows-gnu
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
 ```
 
+Under WSL the whole suite can also be run as Windows executables (a MinGW build, not the MSVC
+build that CI makes):
+
+```bash
+scripts/windows_gnu_tests.sh
+```
+
 Longer runs, when your change touches them: `cargo xtask bench` (performance),
 `cargo xtask soak --minutes 30` (stability), `cargo xtask listen --out artifacts/listening`
 (the listening set), `python3 scripts/mutation_check.py` (do the tests notice a broken engine?),
