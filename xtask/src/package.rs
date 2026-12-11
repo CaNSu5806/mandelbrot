@@ -368,7 +368,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn install_goes_only_where_told_verifies_first_and_never_overwrites_silently() {
         let plat = platform(None).unwrap();
