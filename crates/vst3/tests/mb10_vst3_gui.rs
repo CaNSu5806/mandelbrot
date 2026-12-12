@@ -80,10 +80,15 @@ impl Handler {
 }
 
 /// Real pointer input (the XTEST extension), to hold a control of the editor.
+///
+/// On a developer's desktop this is the desktop's own pointer. The button is
+/// pressed only if this test's window is the one under the pointer (another
+/// window may cover it, and the click must not land there), never while a
+/// button is already down, and the pointer goes back where it was afterwards.
 #[cfg(target_os = "linux")]
 mod pointer {
     use x11rb::connection::Connection;
-    use x11rb::protocol::xproto::ConnectionExt as _;
+    use x11rb::protocol::xproto::{ConnectionExt as _, KeyButMask};
     use x11rb::protocol::xtest::ConnectionExt as _;
     use x11rb::rust_connection::RustConnection;
 
@@ -92,32 +97,68 @@ mod pointer {
     const RELEASE: u8 = 5;
 
     /// The left button, held down until this is dropped.
-    pub struct Held(RustConnection, u32);
+    pub struct Held {
+        conn: RustConnection,
+        root: u32,
+        home: (i16, i16),
+    }
 
-    /// Moves the pointer to `(x, y)` of `window` and presses the left button.
-    pub fn press(window: u32, x: i16, y: i16) -> Option<Held> {
-        let (conn, screen) = x11rb::connect(None).ok()?;
+    fn fake(conn: &RustConnection, kind: u8, detail: u8, root: u32, x: i16, y: i16) -> Result<(), String> {
+        // `check` waits for the server's answer: an event that is still in
+        // the socket when the connection closes is lost (a lost release
+        // leaves the button down for every X client).
+        conn.xtest_fake_input(kind, detail, 0, root, x, y, 0).map_err(|e| e.to_string())?.check().map_err(|e| e.to_string())
+    }
+
+    /// The windows under the pointer, from the top-level one down to the deepest.
+    fn under_pointer(conn: &RustConnection, root: u32) -> Result<Vec<u32>, String> {
+        let mut chain = Vec::new();
+        let mut at = root;
+        loop {
+            let reply = conn.query_pointer(at).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+            if reply.child == x11rb::NONE || chain.len() > 32 {
+                return Ok(chain);
+            }
+            chain.push(reply.child);
+            at = reply.child;
+        }
+    }
+
+    /// Moves the pointer to `(x, y)` of `window` and presses the left button,
+    /// if `window` is what the pointer is over there.
+    pub fn press(window: u32, x: i16, y: i16) -> Result<Held, String> {
+        let (conn, screen) = x11rb::connect(None).map_err(|e| e.to_string())?;
         let root = conn.setup().roots[screen].root;
-        let at = conn.translate_coordinates(window, root, x, y).ok()?.reply().ok()?;
+        let start = conn.query_pointer(root).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
+        if u16::from(start.mask) & u16::from(KeyButMask::BUTTON1 | KeyButMask::BUTTON2 | KeyButMask::BUTTON3) != 0 {
+            return Err("a mouse button is already down (someone is using the pointer)".into());
+        }
+        let home = (start.root_x, start.root_y);
+        let at = conn.translate_coordinates(window, root, x, y).map_err(|e| e.to_string())?.reply().map_err(|e| e.to_string())?;
         // Arrive from somewhere else: a pointer that already rests on the
         // spot produces no motion event, and the editor would not know
         // where it is.
-        conn.xtest_fake_input(MOTION, 0, 0, root, at.dst_x - 40, at.dst_y - 12, 0).ok()?.check().ok()?;
+        fake(&conn, MOTION, 0, root, at.dst_x - 40, at.dst_y - 12)?;
         std::thread::sleep(std::time::Duration::from_millis(120));
-        conn.xtest_fake_input(MOTION, 0, 0, root, at.dst_x, at.dst_y, 0).ok()?.check().ok()?;
+        fake(&conn, MOTION, 0, root, at.dst_x, at.dst_y)?;
         // The editor has to draw a frame with the pointer there first.
         std::thread::sleep(std::time::Duration::from_millis(300));
-        let held = Held(conn, root);
-        held.0.xtest_fake_input(PRESS, 1, 0, root, 0, 0, 0).ok()?.check().ok()?;
-        Some(held)
+        let chain = under_pointer(&conn, root)?;
+        if !chain.contains(&window) {
+            let _ = fake(&conn, MOTION, 0, root, home.0, home.1);
+            return Err(format!(
+                "the editor's window ({window:#x}) is not under the pointer (the windows there: {chain:x?}); not clicking"
+            ));
+        }
+        let held = Held { conn, root, home };
+        fake(&held.conn, PRESS, 1, root, 0, 0)?;
+        Ok(held)
     }
 
     impl Drop for Held {
         fn drop(&mut self) {
-            // `check` waits for the server's answer: a release that is still
-            // in the socket when the connection closes is lost, and the
-            // button would stay down for every later X client.
-            let _ = self.0.xtest_fake_input(RELEASE, 1, 0, self.1, 0, 0, 0).map(|c| c.check());
+            let _ = fake(&self.conn, RELEASE, 1, self.root, 0, 0);
+            let _ = fake(&self.conn, MOTION, 0, self.root, self.home.0, self.home.1);
         }
     }
 }
@@ -245,22 +286,28 @@ fn view_embeds_resizes_and_tears_down_in_a_native_parent() {
                 host.wait(Duration::from_millis(400), &pump, |_| false);
                 let began = || log.lock().unwrap().iter().any(|l| l.starts_with("begin "));
                 let mut held = None;
+                let mut why = String::new();
                 // The pointer is shared with whoever sits at the machine: try a few times.
                 for _attempt in 0..4 {
-                    held = pointer::press(host.child_id().expect("child window") as u32, 200, 403);
-                    if host.wait(Duration::from_secs(2), &pump, |_| began()) {
+                    match pointer::press(host.child_id().expect("child window") as u32, 200, 403) {
+                        Ok(h) => held = Some(h),
+                        Err(e) => why = e,
+                    }
+                    if held.is_some() && host.wait(Duration::from_secs(2), &pump, |_| began()) {
                         break;
                     }
-                    held = None; // releases the button
+                    if held.take().is_some() {
+                        why = "the press did not start a gesture".into();
+                    }
                     host.wait(Duration::from_millis(200), &pump, |_| false);
                 }
                 if held.is_none() {
                     assert!(
                         !host_window::display_required(),
-                        "pressing the Depth slider did not start a gesture: {:?}",
+                        "holding the Depth slider failed: {why}; host calls: {:?}",
                         log.lock().unwrap()
                     );
-                    println!("NOT RUN: the pointer press did not reach the editor (is the pointer in use?)");
+                    println!("NOT RUN: holding the Depth slider with the pointer: {why}");
                 }
                 held
             } else {

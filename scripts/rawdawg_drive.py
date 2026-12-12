@@ -26,8 +26,13 @@ Steps (coordinates are pixels relative to the current origin window):
     windows                      print the X window tree
     kill                         terminate rawDAWg (it is terminated at the end anyway)
 
+Before every press the driver checks that the window the coordinates are relative to is the one
+under the pointer; if another window covers it, nothing is pressed (a click must not land in
+someone else's window) and the run ends with status 3.
+
 Exit status: 0 done, 1 a step could not be carried out, 2 usage, 3 the pointer was moved by
-someone else during the run (it is the desktop's one pointer): the run proves nothing, repeat it.
+someone else during the run, or the target window was covered (it is the desktop's one pointer):
+the run proves nothing, repeat it.
 
 Keyboard input is deliberately absent: under XWayland (WSLg) synthetic key
 events do not reach the host's window, and a key left down would stay down in
@@ -159,6 +164,7 @@ def main():
             print("no X display or no rawDAWg window")
             return 1
         origin = [main_window[4], main_window[5]]
+        target = [main_window[0]]  # the window the coordinates are relative to
         print(f"rawDAWg window {main_window[2]}x{main_window[3]} at {origin[0]},{origin[1]}")
 
         root = x11.XDefaultRootWindow(display)
@@ -169,6 +175,27 @@ def main():
             rx, ry, wx, wy = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
             x11.XQueryPointer(display, root, *(ctypes.byref(v) for v in (r, c, rx, ry, wx, wy, m)))
             return rx.value, ry.value
+
+        def under_pointer():
+            """The windows under the pointer, from the top-level one down to the deepest."""
+            chain, at = [], root
+            while len(chain) < 32:
+                r, c, m = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_uint()
+                rx, ry, wx, wy = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+                x11.XQueryPointer(display, at, *(ctypes.byref(v) for v in (r, c, rx, ry, wx, wy, m)))
+                if not c.value:
+                    break
+                chain.append(c.value)
+                at = c.value
+            return chain
+
+        def ours_under_pointer(when):
+            """A click goes to whatever window is on top there: only press over the window aimed at."""
+            chain = under_pointer()
+            if target[0] in chain:
+                return True
+            disturbed.append(f"{when}: the window aimed at ({target[0]:#x}) is not under the pointer ({[hex(w) for w in chain]}); not clicking")
+            return False
 
         def expect_at(x, y, when):
             """The pointer is shared with the person at the machine: notice when it was moved."""
@@ -199,6 +226,8 @@ def main():
                 move(x, y)
                 time.sleep(0.3)  # the host must have drawn a frame with the pointer here before the press
                 expect_at(x, y, f"before {step}")
+                if not ours_under_pointer(step):
+                    continue
                 for _ in range(2 if op == "dclick" else 1):
                     button(True, which)
                     time.sleep(0.08)
@@ -210,6 +239,8 @@ def main():
                 move(x1, y1)
                 time.sleep(0.3)
                 expect_at(x1, y1, f"before {step}")
+                if not ours_under_pointer(step):
+                    continue
                 button(True)
                 try:
                     for i in range(1, 11):
@@ -227,6 +258,7 @@ def main():
                     continue
                 if op == "origin":
                     origin[0], origin[1] = found[4], found[5]
+                    target[0] = found[0]
                 elif op == "movewin":
                     x, y = (int(v) for v in value.split(","))
                     x11.XMoveWindow(display, found[0], x, y)
