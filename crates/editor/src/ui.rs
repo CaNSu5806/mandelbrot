@@ -160,7 +160,7 @@ impl EditorUi {
     }
 
     fn poll_meter(&mut self, port: &dyn HostPort) -> bool {
-        let Some((m, seq)) = port.meter() else { return false };
+        let Some(reading) = port.meter() else { return false };
         // The counter only moves when the audio thread publishes, so "live"
         // means a publish happened since the last frame that saw one.
         // Visual ballistics only: a held value falls, and is never below
@@ -170,7 +170,8 @@ impl EditorUi {
         self.hold_l *= 0.93;
         self.hold_r *= 0.93;
         self.hold_pre *= 0.93;
-        if seq != self.meter_seq {
+        // No complete reading this time counts as nothing new.
+        if let Some((m, seq)) = reading.filter(|(_, seq)| *seq != self.meter_seq) {
             self.meter_seen = true;
             self.meter_seq = seq;
             self.meter_stale = 0;
@@ -206,14 +207,18 @@ impl EditorUi {
     /// One complete gesture: begin, value, end. `false` (and a status
     /// line) if the plugin refused it.
     fn set_once(&mut self, port: &dyn HostPort, id: ParamId, plain: f64) -> bool {
-        if port.begin(id) {
+        // The queue can have room for a gesture's begin and end but not for
+        // its value: that counts as refused too.
+        let rejected = port.rejected_edits();
+        let taken = port.begin(id) && {
             port.set(id, plain);
             port.end(id);
-            true
-        } else {
+            port.rejected_edits() == rejected
+        };
+        if !taken {
             self.status = QUEUE_FULL.into();
-            false
         }
+        taken
     }
 
     /// Applies a whole patch from the editor: one gesture per parameter
@@ -538,6 +543,10 @@ impl EditorUi {
         let rejected = port.rejected_edits();
         if rejected > 0 {
             notes.push(format!("{rejected} edit(s) rejected: the edit queue was full"));
+        }
+        let refused = port.refused_reports();
+        if refused > 0 {
+            notes.push(format!("{refused} gesture report(s) dropped: the host kept refusing them (the edits were applied)"));
         }
         if !self.status.is_empty() || !notes.is_empty() {
             ui.separator();

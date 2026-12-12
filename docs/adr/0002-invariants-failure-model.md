@@ -103,9 +103,12 @@ limitations is not.
   (serialized by a mutex on the non-real-time side); the audio thread reads a whole set or nothing.
 * **Generations.** Every restore increments a counter; every editor edit carries the counter's value (6 bits) from
   when it was made. A value older than the patch it would be applied to is dropped; one made after a restore the
-  audio thread has not taken yet waits for it. Gesture begin/end always reach the host: an event the host's output
-  queue refuses stays at the head of the editor's queue, with everything behind it, and is offered again in the next
-  block (CLAP), so order is kept and no gesture stays open.
+  audio thread has not taken yet waits for it. Gesture begin/end reach the host: an event the host's output queue
+  refuses stays at the head of the editor's queue, with everything behind it, and is offered again in the next block
+  (CLAP), so order is kept and no gesture stays open. A host that refuses 16 times in a row (`GIVE_UP_AFTER`, about
+  40 ms at 48 kHz and 128 frames) is taken to be refusing such reports: they are then dropped, counted and shown in
+  the editor until one is accepted again, so that the edits behind them keep reaching the engine. On the main thread
+  while inactive the same rule covers refused values.
 * **The store the host reads back** (`SharedParams`: `get_value`, `getParamNormalized`, saved state) has three
   writers, and their order is fixed as follows. (1) An editor edit and a state restore are serialized by a mutex
   held only by non-real-time threads: an edit is made wholly before a restore (which then replaces it in the store
@@ -113,11 +116,15 @@ limitations is not.
   whatever the audio thread writes when it takes the edit, or a host event after it, comes later; a value the full
   backlog refuses is taken back. (3) When the audio thread takes a restore it publishes the engine's whole patch
   again, because automation of the previous patch may have been published after the main thread published the
-  restored one. At rest the store, the engine and the editor agree.
+  restored one. (4) If the host deactivates before any block took a posted restore, deactivation (main thread,
+  audio stopped, mailbox writers excluded) publishes the restore again; edits made after it are still queued and are
+  written back by the inactive flush or the first block. A value the full backlog refuses is taken back only if the
+  store still holds it (compare-and-set), so a value written meanwhile is not overwritten. At rest the store, the
+  engine and the editor agree.
 * Telemetry: `SharedMeter` (atomics under a sequence lock), published once per block, read by the editor at most
   once per frame. Everything but the peaks belongs to one block; the peaks are the largest since the last reading.
-  The reader never waits for the audio thread: if that thread lost the processor in the middle of a publish, the
-  reader reports "nothing new" for that frame and the editor keeps its previous reading.
+  The reader never waits for the audio thread: if that thread lost the processor in the middle of a publish, there
+  is no reading for that frame (`HostPort::meter` returns `Some(None)`) and the editor treats it as nothing new.
 * CLAP `tail.get` may be called on the host's main thread while the audio thread processes: it reads a word the
   audio thread publishes after every block, never the engine.
 

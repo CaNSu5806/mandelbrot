@@ -471,6 +471,15 @@ class Inventory(unittest.TestCase):
         windows = self.log(expected).replace("/", "\\").replace("0123456789abcdef)", "0123456789abcdef.exe)")
         self.assertEqual(check_test_inventory.check(windows, expected)[0], [])
 
+    def test_a_coloured_log_is_read_like_a_plain_one(self):
+        # CI sets CARGO_TERM_COLOR=always: cargo then styles its status words even in a file.
+        expected = check_test_inventory.expected_targets() + check_test_inventory.expected_unit_targets()
+        plain = self.log(expected)
+        coloured = plain.replace("     Running", "\x1b[1m\x1b[92m     Running\x1b[0m").replace("test result: ok.", "test result: \x1b[32mok\x1b[0m.")
+        self.assertNotEqual(coloured, plain)
+        self.assertEqual(check_test_inventory.check(coloured, expected)[0], [])
+        self.assertEqual(check_test_inventory.check(self.log(expected[:-1]).replace("     Running", "\x1b[1m\x1b[92m     Running\x1b[0m"), expected)[0], [f"{expected[-1]} did not run"])
+
     def test_a_complete_log_passes_and_gaps_fail(self):
         expected = check_test_inventory.expected_targets()
         self.assertEqual(check_test_inventory.check(self.log(expected), expected)[0], [])
@@ -484,6 +493,58 @@ class Inventory(unittest.TestCase):
         # Windows path separators in the log are understood.
         windows = self.log(expected).replace("Running tests/", "Running tests\\")
         self.assertEqual(check_test_inventory.check(windows, expected)[0], [])
+
+
+class MutationRepair(unittest.TestCase):
+    """A mutation run that was killed outright is repaired at the next start, without destroying newer work."""
+
+    def setUp(self):
+        import mutation_check
+
+        self.m = mutation_check
+        self.saved = (mutation_check.ROOT, mutation_check.BACKUP)
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        mutation_check.ROOT, mutation_check.BACKUP = root, root / "target" / "mutation-backup"
+        (root / "src").mkdir()
+        self.file = root / "src" / "engine.rs"
+
+    def tearDown(self):
+        self.m.ROOT, self.m.BACKUP = self.saved
+        self.tmp.cleanup()
+
+    def kill_during(self, original, mutated):
+        self.file.write_text(mutated)
+        return self.m.save_backup(Path("src/engine.rs"), original, mutated)
+
+    def test_a_file_left_mutated_is_restored(self):
+        backup = self.kill_during("good", "broken")
+        self.assertTrue(self.m.repair_interrupted_run())
+        self.assertEqual(self.file.read_text(), "good")
+        self.assertFalse(backup.exists())
+
+    def test_a_file_changed_since_is_left_alone_and_the_run_stops(self):
+        backup = self.kill_during("good", "broken")
+        self.file.write_text("the user's newer work")
+        self.assertFalse(self.m.repair_interrupted_run())
+        self.assertEqual(self.file.read_text(), "the user's newer work")
+        self.assertTrue(backup.exists(), "the backup stays for the user to compare")
+
+    def test_a_file_already_repaired_only_loses_its_backup(self):
+        backup = self.kill_during("good", "broken")
+        self.file.write_text("good")
+        self.assertTrue(self.m.repair_interrupted_run())
+        self.assertEqual(self.file.read_text(), "good")
+        self.assertFalse(backup.exists())
+
+    def test_an_incomplete_or_unreadable_backup_restores_nothing(self):
+        self.file.write_text("current")
+        self.m.BACKUP.joinpath("src").mkdir(parents=True)
+        self.m.BACKUP.joinpath("src", "engine.rs.json.partial").write_text('{"file": "src/engine.rs", "orig')
+        self.m.BACKUP.joinpath("src", "other.rs.json").write_text("")
+        self.assertFalse(self.m.repair_interrupted_run(), "an unreadable backup stops the run")
+        self.assertEqual(self.file.read_text(), "current")
+        self.assertFalse(self.m.BACKUP.joinpath("src", "engine.rs.json.partial").exists())
 
 
 class Workflows(unittest.TestCase):

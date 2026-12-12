@@ -10,8 +10,8 @@
 use clack_host::events::io::{EventBuffer, OutputEventBuffer, TryPushError};
 use clack_host::events::spaces::CoreEventSpace;
 use clack_host::events::UnknownEvent;
-use clack_host::prelude::OutputEvents;
-use mandelbrot_clap::{apply_restore, drain_editor, editor_port, Core};
+use clack_host::prelude::{InputEvents, OutputEvents};
+use mandelbrot_clap::{apply_restore, drain_editor, editor_port, main_thread_flush, settle_restore, Core, GIVE_UP_AFTER};
 use mb_core::engine::{Engine, PrepareSpec};
 use mb_core::params::{ParamId as P, ParamValues, PARAM_COUNT};
 use std::sync::Arc;
@@ -311,6 +311,80 @@ fn a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_surviv
     rig.block();
     assert_eq!(rig.engine.values().get(P::Depth), 4.0);
     assert_eq!(rig.core.params.get(P::Depth), 4.0, "what the host reads back and saves is what the engine plays");
+}
+
+#[test]
+fn a_restore_the_audio_thread_never_took_survives_deactivation() {
+    let mut rig = Rig::new();
+    let port = editor_port(&rig.core);
+    rig.block();
+    // Block k is running and has already looked for a restore. The main
+    // thread loads a state...
+    rig.core.post_restore(&ParamValues::default().with(P::Depth, 4.0));
+    // ...block k publishes an automation point of the old patch...
+    rig.core.params.set(P::Depth, 1.0);
+    // ...and the user moves Offset after the load.
+    assert!(port.begin(P::Offset));
+    port.set(P::Offset, 0.9);
+    port.end(P::Offset);
+    // No further block: the host deactivates (the audio thread has stopped).
+    settle_restore(&rig.core, &mut rig.seen);
+    assert_eq!(rig.core.params.get(P::Depth), 4.0, "the restore is what the host reads back, not the older automation");
+    // While inactive the host flushes: the edit made after the restore is reported and stands.
+    let mut out = EventBuffer::new();
+    main_thread_flush(&rig.core, &InputEvents::from_buffer(&EventBuffer::new()), &mut OutputEvents::from_buffer(&mut out));
+    assert_eq!(rig.core.params.get(P::Offset), 0.9, "the edit made after the restore is newer than it");
+    // Activation builds the engine from the store: the restored patch with the later edit.
+    let engine = Engine::new(PrepareSpec { sample_rate: 48_000.0, max_block: 64 }, &rig.core.params.snapshot()).unwrap();
+    assert_eq!((engine.values().get(P::Depth), engine.values().get(P::Offset)), (4.0, 0.9));
+}
+
+#[test]
+fn a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits() {
+    let mut rig = Rig::new();
+    let port = editor_port(&rig.core);
+    let edits = [(P::Ratio, 2.5), (P::Depth, 4.0), (P::Decay, 0.2)];
+    for (id, v) in edits {
+        assert!(port.begin(id));
+        port.set(id, v);
+        port.end(id);
+    }
+    // The host refuses every output event, for good. After at most 16 blocks
+    // per stuck report (about 40 ms at 48 kHz and 128 frames), the edits flow.
+    const { assert!(GIVE_UP_AFTER <= 16, "the stall a refusing host can cause is bounded") };
+    for _ in 0..48 {
+        let mut none = Limited { room: 0, taken: Vec::new() };
+        drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut none));
+    }
+    for (id, v) in edits {
+        assert_eq!(rig.engine.values().get(id), v, "{id:?}: the engine plays the edit");
+        assert_eq!(rig.core.params.get(id), v, "{id:?}: and the host reads back what it plays");
+    }
+    assert_eq!(port.refused_reports(), 6, "the three gestures' begin and end reports were dropped, and counted");
+    // When the host takes events again the values it missed are reported, and new gestures are whole.
+    assert!(port.begin(P::Offset));
+    port.set(P::Offset, 0.7);
+    port.end(P::Offset);
+    let seen = rig.block();
+    assert!(seen.contains(&Out::Value(P::Ratio, 2.5)) && seen.contains(&Out::Value(P::Depth, 4.0)));
+    assert!(seen.ends_with(&[Out::Begin(P::Offset), Out::Value(P::Offset, 0.7), Out::End(P::Offset)]), "{seen:?}");
+    assert_eq!(port.refused_reports(), 6);
+}
+
+#[test]
+fn a_host_that_refuses_for_a_while_still_gets_every_gesture() {
+    // Up to GIVE_UP_AFTER - 1 refused attempts in a row lose nothing.
+    let mut rig = Rig::new();
+    let port = editor_port(&rig.core);
+    assert!(port.begin(P::Ratio));
+    port.set(P::Ratio, 2.0);
+    port.end(P::Ratio);
+    for _ in 0..GIVE_UP_AFTER - 1 {
+        let mut none = Limited { room: 0, taken: Vec::new() };
+        drain_editor(&rig.core, &mut rig.engine, rig.epoch, &mut rig.renotify, &mut OutputEvents::from_buffer(&mut none));
+    }
+    assert_eq!(rig.block(), vec![Out::Begin(P::Ratio), Out::Value(P::Ratio, 2.0), Out::End(P::Ratio)]);
+    assert_eq!(port.refused_reports(), 0);
 }
 
 #[test]

@@ -284,11 +284,15 @@ fn present(path: &Path) -> bool {
 
 /// Removes the file, the folder or the link itself (never what a link points to).
 fn remove_existing(path: &Path) -> Res<()> {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_dir() => Ok(std::fs::remove_dir_all(path)?),
-        Ok(_) => Ok(std::fs::remove_file(path)?),
-        Err(_) => Ok(()),
-    }
+    let removed = match path.symlink_metadata() {
+        // A link is a file on Unix; on Windows a link to a folder is removed
+        // like an (empty) folder. Neither follows the link.
+        Ok(meta) if meta.file_type().is_symlink() => std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path)),
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path),
+        Ok(_) => std::fs::remove_file(path),
+        Err(_) => return Ok(()),
+    };
+    removed.map_err(|e| format!("could not remove {}: {e}", path.display()).into())
 }
 
 #[cfg(test)]
@@ -437,6 +441,55 @@ mod tests {
         let installed = dest.join("clap").join(CLAP_NAME);
         assert!(installed.symlink_metadata().unwrap().is_file(), "a real file, not a link");
         assert_eq!(std::fs::read_to_string(&installed).unwrap(), format!("contents of {CLAP_NAME}"));
+        for d in [pkg, dest, elsewhere] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn install_replaces_a_link_to_a_folder_without_touching_the_folder() {
+        let plat = platform(None).unwrap();
+        let (pkg, dest, elsewhere) = (temp("winlink-src"), temp("winlink-dst"), temp("winlink-elsewhere"));
+        fake_package(&pkg, &plat);
+        for d in [dest.join("clap"), dest.join("vst3"), elsewhere.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(elsewhere.join("keep.txt"), "the developer's build").unwrap();
+        let link = dest.join("vst3").join(VST3_NAME);
+        // A symbolic link needs Developer Mode or an elevated account; a
+        // junction (the other kind of link to a folder) needs neither.
+        let linked = std::os::windows::fs::symlink_dir(&elsewhere, &link).is_ok()
+            || std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&elsewhere)
+                .output()
+                .is_ok_and(|o| o.status.success());
+        if !linked || !link.symlink_metadata().is_ok_and(|m| m.file_type().is_symlink()) {
+            println!("NOT RUN: this account may create neither a symbolic link nor a junction to a folder");
+            for d in [pkg, dest, elsewhere] {
+                std::fs::remove_dir_all(d).unwrap();
+            }
+            return;
+        }
+        let argv = vec![
+            "--from".to_owned(),
+            pkg.to_string_lossy().into_owned(),
+            "--clap-dir".to_owned(),
+            dest.join("clap").to_string_lossy().into_owned(),
+            "--vst3-dir".to_owned(),
+            dest.join("vst3").to_string_lossy().into_owned(),
+            "--force".to_owned(),
+        ];
+        install(&Args(argv)).expect("forced install over a link to a folder");
+        assert!(!link.symlink_metadata().unwrap().file_type().is_symlink(), "the link was replaced by the bundle");
+        assert!(link.join("Contents").is_dir());
+        assert_eq!(
+            std::fs::read_to_string(elsewhere.join("keep.txt")).unwrap(),
+            "the developer's build",
+            "the folder it pointed to is untouched"
+        );
         for d in [pkg, dest, elsewhere] {
             std::fs::remove_dir_all(d).unwrap();
         }

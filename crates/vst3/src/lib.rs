@@ -29,7 +29,9 @@ mod util;
 use mb_core::engine::{release_tail_samples, Engine, Meter, PrepareSpec, Tail};
 use mb_core::midi::{EventBuffer, EventKind, CHANNELS};
 use mb_core::params::{ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
-use mb_core::rt::{edit_epoch, EditBacklog, EditEvent, EditKind, Pushed, RestoreMailbox, SharedMeter, SharedParams};
+use mb_core::rt::{
+    edit_epoch, settle_untaken_restore, EditBacklog, EditEvent, EditKind, Pushed, RestoreMailbox, SharedMeter, SharedParams,
+};
 use mb_core::state::{PluginState, MAX_STATE_BYTES};
 use mb_editor::{EditorWindow, HostHooks, HostPort, ParentWindow};
 use std::cell::{Cell, RefCell};
@@ -415,6 +417,13 @@ impl IComponentTrait for Processor {
                 }
             }
         } else {
+            // A restore the audio thread never took is republished, so the
+            // next activation starts from it (`settle_untaken_restore`). The
+            // setup lock excludes `setState`, the other mailbox writer.
+            {
+                let _writer = lock(&self.setup);
+                settle_untaken_restore(&self.mailbox, &self.params, &mut audio.restore_seen);
+            }
             audio.engine = None;
             kResultOk
         }
@@ -845,13 +854,14 @@ impl HostPort for Port {
         self.0.params.set(id, plain);
         if self.0.submit(EditEvent { kind: EditKind::Value, id, value: plain, epoch }) == Pushed::Rejected {
             // Not queued (the backlog is full): the edit did not happen.
-            self.0.params.set(id, previous);
+            // Unless the host set another value meanwhile.
+            self.0.params.replace_if(id, plain, previous);
         }
     }
     fn end(&self, id: ParamId) {
         self.0.submit(EditEvent { kind: EditKind::End, id, value: 0.0, epoch: self.0.epoch() });
     }
-    fn meter(&self) -> Option<(Meter, u32)> {
+    fn meter(&self) -> Option<Option<(Meter, u32)>> {
         lock(&self.0.link).as_ref().map(|l| l.meter.take())
     }
     fn restore_generation(&self) -> u32 {

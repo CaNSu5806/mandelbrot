@@ -43,11 +43,16 @@ def expected_unit_targets():
     return targets
 
 
+# Terminal colour and style codes. CI sets CARGO_TERM_COLOR=always, and cargo then writes
+# `ESC[1mESC[92m     RunningESC[0m tests/…` even into a file.
+ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
 def ran_targets(log):
     """Maps each `Running tests/x.rs` (or `unit:<crate>`) to (ok, passed, failed) of the result that follows it."""
     ran = {}
     current = None
-    for line in log.splitlines():
+    for line in ANSI.sub("", log).splitlines():
         m = re.search(r"Running (tests[/\\][A-Za-z0-9_]+\.rs)", line)
         if m:
             current = m.group(1).replace("\\", "/")

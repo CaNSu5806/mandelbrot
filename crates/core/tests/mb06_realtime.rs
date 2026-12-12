@@ -335,6 +335,41 @@ fn a_weight_that_glides_to_nothing_never_becomes_a_subnormal_amplitude() {
 }
 
 #[test]
+fn a_fault_silences_ends_every_voice_at_its_sample_and_is_counted() {
+    // Admitted input never produces a non-finite sample; the hook forces
+    // one so that the fault path itself is exercised.
+    let fs = 48_000.0;
+    for (at, frames) in [(37usize, 128usize), (127, 128), (0, 64)] {
+        let mut e = engine(fs, &ParamValues::default().with(P::Release, 2.0));
+        let mut b = EventBuffer::new();
+        for (i, key) in [48u8, 55, 60].into_iter().enumerate() {
+            b.push(0, EventKind::NoteOn { channel: 0, key, note_id: i as i32, velocity: 0.8 });
+        }
+        let (mut l, mut r) = (vec![0.0f32; 4_800], vec![0.0f32; 4_800]);
+        e.process_block(&b, &mut l, &mut r);
+        e.drain_note_ends(|_| true);
+        // A new block (a zero-frame `process_block` starts it at sample 0):
+        // `at` samples render normally, then the fault.
+        e.process_block(&EventBuffer::new(), &mut [], &mut []);
+        let (mut l, mut r) = (vec![0.0f32; frames], vec![0.0f32; frames]);
+        e.render(&mut l[..at], &mut r[..at]);
+        e.inject_fault();
+        e.render(&mut l[at..], &mut r[at..]);
+        assert!(l[at..].iter().chain(r[at..].iter()).all(|v| v.to_bits() == 0), "silence from the fault on");
+        assert_eq!(e.active_voices(), 0);
+        let mut ends = Vec::new();
+        e.drain_note_ends(|end| {
+            ends.push((end.key, end.offset));
+            true
+        });
+        assert_eq!(ends.len(), 3, "every voice is reported as ended");
+        assert!(ends.iter().all(|(_, offset)| *offset as usize == at), "at the faulting sample {at}: {ends:?}");
+        assert!(ends.iter().all(|(_, offset)| (*offset as usize) < frames), "inside the block");
+        assert_eq!(e.take_meter().faults, 1);
+    }
+}
+
+#[test]
 fn nothing_decays_into_denormals() {
     // Envelopes, smoothers and tails all end at exact values. Render long
     // releases and settling controls and check (a) no sample is subnormal

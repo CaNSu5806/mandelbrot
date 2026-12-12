@@ -941,6 +941,31 @@ fn a_state_set_while_playing_replaces_the_patch_at_the_next_block() {
 }
 
 #[test]
+fn a_normalized_value_too_small_to_mean_anything_is_stored_as_zero() {
+    // The engine takes |v| < 1e-30 as 0 (ADR 0003, "Denormal safety"). What
+    // the processor and the controller store, and so what a saved state
+    // holds, must be the same 0, not the 1e-33 the host sent.
+    let module = load_module();
+    let p = instantiate(&module);
+    assert_eq!(activate(&p, FS, 256), kResultOk);
+    let mut input = BlockInput::default();
+    input.points.push((P::Decay.id(), 0, 1.0e-33));
+    input.points.push((P::Spread.id(), 0, 1.0e-40));
+    let (mut l, mut r) = (vec![0.0f32; 256], vec![0.0f32; 256]);
+    assert_eq!(process_block(&p.processor, &input, &mut l, &mut r).0, kResultOk);
+    let saved = PluginState::from_bytes(&component_state(&p)).unwrap().params;
+    assert_eq!(saved.get(P::Decay).to_bits(), 0f64.to_bits(), "processor: decay");
+    assert_eq!(saved.get(P::Spread).to_bits(), 0f64.to_bits(), "processor: spread");
+    // SAFETY: plain controller calls.
+    unsafe {
+        assert_eq!(p.controller.setParamNormalized(P::Decay.id(), 1.0e-33), kResultOk);
+        assert_eq!(p.controller.getParamNormalized(P::Decay.id()).to_bits(), 0f64.to_bits(), "controller: decay");
+    }
+    assert_eq!(controller_values(&p).get(P::Decay).to_bits(), 0f64.to_bits());
+    deactivate(&p);
+}
+
+#[test]
 fn lifecycle_tail_latency_and_sample_rate_changes() {
     let module = load_module();
     let p = instantiate(&module);

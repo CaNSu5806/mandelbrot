@@ -47,6 +47,14 @@ impl SharedParams {
         self.values[id.index()].store(plain.to_bits(), Ordering::Relaxed);
     }
 
+    /// Writes `new` only if the value is still `expected`; `false` if
+    /// another writer changed it in between. An edit that has to take itself
+    /// back uses this, so that it never overwrites a value written after it.
+    #[inline]
+    pub fn replace_if(&self, id: ParamId, expected: f64, new: f64) -> bool {
+        self.values[id.index()].compare_exchange(expected.to_bits(), new.to_bits(), Ordering::Relaxed, Ordering::Relaxed).is_ok()
+    }
+
     /// Replaces every value (state restore).
     pub fn set_all(&self, values: &ParamValues) {
         for (slot, v) in self.values.iter().zip(values.0.iter()) {
@@ -388,6 +396,27 @@ impl RestoreMailbox {
     }
 }
 
+/// Deactivation: a restore that was posted but never taken by an audio
+/// block is written to `params` again, and marked as taken. Returns whether
+/// there was one.
+///
+/// While a block runs, the audio thread publishes the values it applies
+/// (automation, editor edits). If a state is loaded during that block, those
+/// writes can land after the restored patch was published, and the next
+/// block, which would republish it, may never come: the host deactivates.
+/// Activation builds the engine from `params` and skips the mailbox, so the
+/// restore would be lost. Called on the main thread after the audio thread
+/// has stopped, with mailbox writers excluded by the caller.
+pub fn settle_untaken_restore(mailbox: &RestoreMailbox, params: &SharedParams, last_seen: &mut u32) -> bool {
+    match mailbox.take(last_seen) {
+        Some((values, _)) => {
+            params.set_all(&values);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Real measurements published by the audio thread for the editor.
 #[derive(Debug)]
 pub struct SharedMeter {
@@ -411,8 +440,6 @@ pub struct SharedMeter {
     /// Sequence lock over everything but the peaks: odd while a publish is
     /// writing.
     guard: AtomicU32,
-    /// The publish counter the reader returned last (reader side only).
-    taken: AtomicU32,
 }
 
 impl Default for SharedMeter {
@@ -435,7 +462,6 @@ impl Default for SharedMeter {
             note_ends_dropped: AtomicU32::new(0),
             seq: AtomicU32::new(0),
             guard: AtomicU32::new(0),
-            taken: AtomicU32::new(0),
         }
     }
 }
@@ -482,10 +508,9 @@ impl SharedMeter {
     ///
     /// Never waits for the audio thread. If that thread was interrupted in
     /// the middle of a publish there is no complete set to read: the call
-    /// then returns the counter of the previous reading (and an empty
-    /// meter), which every caller already treats as "nothing new", and
-    /// leaves the peaks where they are for the next call.
-    pub fn take(&self) -> (Meter, u32) {
+    /// then returns `None` (nothing to show this time) and leaves the peaks
+    /// where they are for the next call.
+    pub fn take(&self) -> Option<(Meter, u32)> {
         let f = |a: &AtomicU32| f32::from_bits(a.load(Ordering::Acquire));
         let mut reading = None;
         for _ in 0..Self::READ_ATTEMPTS {
@@ -512,15 +537,11 @@ impl SharedMeter {
             }
             std::hint::spin_loop();
         }
-        let Some(mut m) = reading else {
-            return (Meter::default(), self.taken.load(Ordering::Relaxed));
-        };
+        let mut m = reading?;
         m.peak_l = f32::from_bits(self.peak_l.swap(0f32.to_bits(), Ordering::Relaxed));
         m.peak_r = f32::from_bits(self.peak_r.swap(0f32.to_bits(), Ordering::Relaxed));
         m.pre_peak = f32::from_bits(self.pre_peak.swap(0f32.to_bits(), Ordering::Relaxed));
-        let seq = self.seq.load(Ordering::Acquire);
-        self.taken.store(seq, Ordering::Relaxed);
-        (m, seq)
+        Some((m, self.seq.load(Ordering::Acquire)))
     }
 
     pub fn seq(&self) -> u32 {
@@ -574,9 +595,8 @@ mod tests {
         let started = std::time::Instant::now();
         let mut last = 0;
         while started.elapsed() < std::time::Duration::from_millis(400) {
-            let (m, seq) = meter.take();
+            let Some((m, seq)) = meter.take() else { continue };
             if seq == last {
-                // Nothing new (or no complete set this time): by contract the meter is not used.
                 continue;
             }
             last = seq;
@@ -809,16 +829,29 @@ mod tests {
         let p = SharedParams::default();
         p.set(ParamId::Ratio, 1.5);
         assert_eq!(p.get(ParamId::Ratio), 1.5);
+        // A conditional write only lands on the value it expects.
+        assert!(!p.replace_if(ParamId::Ratio, 2.9, 2.0), "someone else wrote 1.5 meanwhile");
+        assert_eq!(p.get(ParamId::Ratio), 1.5);
+        assert!(p.replace_if(ParamId::Ratio, 1.5, 2.0));
+        assert_eq!(p.get(ParamId::Ratio), 2.0);
         p.set_all(&ParamValues::default());
         assert_eq!(p.snapshot(), ParamValues::default());
 
         let m = SharedMeter::default();
         m.publish(&Meter { peak_l: 0.5, pre_peak: 0.9, voices: 3, fundamental: 440.0, ..Default::default() });
         m.publish(&Meter { peak_l: 0.2, peak_r: 0.7, voices: 2, steals: 4, fundamental: 220.0, ..Default::default() });
-        let (got, seq) = m.take();
+        let (got, seq) = m.take().unwrap();
         assert_eq!((got.peak_l, got.peak_r, got.pre_peak), (0.5, 0.7, 0.9), "peaks accumulate");
         assert_eq!((got.voices, got.steals, got.fundamental, seq), (2, 4, 220.0, 2), "the rest is the latest");
-        let (again, seq2) = m.take();
+        let (again, seq2) = m.take().unwrap();
         assert_eq!((again.peak_l, again.pre_peak, again.voices, seq2), (0.0, 0.0, 2, 2));
+        // A publish that is in progress (the audio thread lost the processor
+        // half way): there is no complete reading, and the peaks wait.
+        m.publish(&Meter { peak_l: 0.4, voices: 7, ..Default::default() });
+        m.guard.fetch_add(1, Ordering::AcqRel);
+        assert!(m.take().is_none(), "a half-written set is not a reading");
+        m.guard.fetch_add(1, Ordering::AcqRel);
+        let (later, _) = m.take().unwrap();
+        assert_eq!((later.peak_l, later.voices), (0.4, 7));
     }
 }

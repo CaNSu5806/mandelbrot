@@ -42,7 +42,8 @@ use mb_core::engine::{Engine, Meter, PrepareSpec, Tail};
 use mb_core::midi::{decode_midi1, EventBuffer, EventKind};
 use mb_core::params::{Group, ParamId, ParamValues, DESCRIPTORS, PARAM_COUNT};
 use mb_core::rt::{
-    edit_age, edit_epoch, EditAge, EditBacklog, EditEvent, EditKind, EditQueue, Pushed, RestoreMailbox, SharedMeter, SharedParams,
+    edit_age, edit_epoch, settle_untaken_restore, EditAge, EditBacklog, EditEvent, EditKind, EditQueue, Pushed, RestoreMailbox,
+    SharedMeter, SharedParams,
 };
 use mb_core::state::{PluginState as MbState, MAX_STATE_BYTES};
 use mb_editor::{EditorWindow, HostHooks, HostPort, ParentWindow};
@@ -91,11 +92,23 @@ pub struct Core {
     enqueue_blocks: AtomicU32,
     /// Editor edits rejected because the backlog was full.
     rejected: AtomicU64,
+    /// Consecutive attempts at which the host refused the gesture event at
+    /// the head of the editor's queue. Written by whichever thread consumes
+    /// the queue (the audio thread, or the main thread while inactive).
+    refused_streak: AtomicU32,
+    /// Gesture events dropped because the host kept refusing them.
+    refused_reports: AtomicU64,
     /// The release tail in samples, or [`TAIL_INFINITE`] while a key or the
     /// pedal holds a note. Written by the audio thread after every block;
     /// read by `clap_plugin_tail.get` on whichever thread the host uses.
     tail: AtomicU64,
 }
+
+/// After this many consecutive refusals of the gesture event at the head of
+/// the editor's queue (one attempt per block or flush), the host is taken to
+/// be refusing gesture reports: they are dropped and counted until one is
+/// accepted again, so the edits behind them keep reaching the engine.
+pub const GIVE_UP_AFTER: u32 = 16;
 
 /// [`Core::tail`] while notes are held.
 const TAIL_INFINITE: u64 = u64::MAX;
@@ -138,6 +151,8 @@ impl Core {
             restores: AtomicU32::new(0),
             enqueue_blocks: AtomicU32::new(u32::MAX),
             rejected: AtomicU64::new(0),
+            refused_streak: AtomicU32::new(0),
+            refused_reports: AtomicU64::new(0),
             tail: AtomicU64::new(0),
         }
     }
@@ -193,6 +208,28 @@ impl Core {
         if stalled || !self.active.load(Ordering::Relaxed) {
             self.wake_main_thread();
         }
+    }
+
+    /// Bookkeeping for a report offered to the host from the head of the
+    /// editor's queue (a gesture event; on the main thread also a value).
+    /// `true`: pop it and go on (it was taken, or the host has refused such
+    /// reports [`GIVE_UP_AFTER`] times in a row and this one is dropped and
+    /// counted).
+    /// `false`: leave it at the head of the queue, with everything behind
+    /// it, and offer it again next time, so a gesture is not left open on a
+    /// host whose queue was only full for a while.
+    fn host_took(&self, accepted: bool) -> bool {
+        if accepted {
+            self.refused_streak.store(0, Ordering::Relaxed);
+            return true;
+        }
+        let streak = self.refused_streak.load(Ordering::Relaxed).saturating_add(1);
+        self.refused_streak.store(streak, Ordering::Relaxed);
+        if streak < GIVE_UP_AFTER {
+            return false;
+        }
+        self.refused_reports.fetch_add(1, Ordering::Relaxed);
+        true
     }
 
     /// The generation tag for edits made now.
@@ -253,6 +290,14 @@ pub fn apply_restore(core: &Core, engine: &mut Engine, seen: &mut u32, epoch: &m
     }
 }
 
+/// Deactivation, main thread, audio stopped: republishes a restore the audio
+/// thread never took (`seen` is what it took last).
+#[doc(hidden)]
+pub fn settle_restore(core: &Core, seen: &mut u32) {
+    let _writer = lock(&core.mailbox_writer);
+    settle_untaken_restore(&core.mailbox, &core.params, seen);
+}
+
 /// The editor's port into this instance.
 struct Port(Arc<Core>);
 
@@ -280,7 +325,8 @@ impl HostPort for Port {
             self.0.params.set(id, plain);
             if self.0.queue_only(EditEvent { kind: EditKind::Value, id, value: plain, epoch }) == Pushed::Rejected {
                 // Not queued (the backlog is full): the edit did not happen.
-                self.0.params.set(id, previous);
+                // Unless the audio thread published another value meanwhile.
+                self.0.params.replace_if(id, plain, previous);
             }
         }
         // The host is called without the lock.
@@ -289,7 +335,7 @@ impl HostPort for Port {
     fn end(&self, id: ParamId) {
         self.0.enqueue(EditEvent { kind: EditKind::End, id, value: 0.0, epoch: self.0.epoch() });
     }
-    fn meter(&self) -> Option<(Meter, u32)> {
+    fn meter(&self) -> Option<Option<(Meter, u32)>> {
         Some(self.0.meter.take())
     }
     fn restore_generation(&self) -> u32 {
@@ -297,6 +343,9 @@ impl HostPort for Port {
     }
     fn rejected_edits(&self) -> u64 {
         self.0.rejected.load(Ordering::Relaxed)
+    }
+    fn refused_reports(&self) -> u64 {
+        self.0.refused_reports.load(Ordering::Relaxed)
     }
 }
 
@@ -498,15 +547,12 @@ pub fn drain_editor(core: &Core, engine: &mut Engine, epoch: u8, renotify: &mut 
         }
         match e.kind {
             EditKind::Begin | EditKind::End => {
-                // A gesture event the host's queue refuses stays at the head
-                // of the editor's queue (with everything behind it) and is
-                // offered again next block: a gesture is never left open.
                 let pushed = if e.kind == EditKind::Begin {
                     out.try_push(ParamGestureBeginEvent::new(0, clap_id(e.id)))
                 } else {
                     out.try_push(ParamGestureEndEvent::new(0, clap_id(e.id)))
                 };
-                if pushed.is_err() {
+                if !core.host_took(pushed.is_ok()) {
                     break;
                 }
                 let _ = core.queue.pop();
@@ -563,7 +609,11 @@ impl<'a> PluginAudioProcessor<'a, Shared<'a>, MainThread<'a>> for Processor<'a> 
         })
     }
 
-    fn deactivate(self, _main_thread: &MainThread<'a>) {
+    fn deactivate(mut self, _main_thread: &MainThread<'a>) {
+        // The audio thread has stopped. A restore it never took is
+        // republished, so the next activation starts from it (see
+        // `settle_untaken_restore`).
+        settle_restore(&self.shared.core, &mut self.restore_seen);
         self.shared.core.active.store(false, Ordering::Release);
     }
 
@@ -839,33 +889,54 @@ impl PluginMainThreadParams for MainThread<'_> {
     /// Flush while the plugin is not processing: host values go straight to
     /// the shared store, editor edits are reported to the host.
     fn flush(&self, input: &InputEvents, output: &mut OutputEvents) {
-        let core = &self.shared.core;
-        // Main thread, like state loading: the current generation is exact.
-        let epoch = core.epoch();
-        loop {
-            core.pump_backlog();
-            let Some(e) = core.queue.peek() else { break };
-            let id = clap_id(e.id);
-            let pushed = match e.kind {
-                EditKind::Begin => output.try_push(ParamGestureBeginEvent::new(0, id)),
-                EditKind::End => output.try_push(ParamGestureEndEvent::new(0, id)),
-                // An edit that predates a state restore is superseded by it.
-                EditKind::Value if e.epoch != epoch => Ok(()),
-                EditKind::Value => output.try_push(ParamValueEvent::new(0, id, Pckn::match_all(), e.value)),
-            };
-            if pushed.is_err() {
-                // The host's queue is full: this event and the ones behind
-                // it stay queued for the next flush or block, in order.
-                break;
+        main_thread_flush(&self.shared.core, input, output);
+    }
+}
+
+/// The main thread's flush while the plugin is inactive: the editor's queued
+/// edits are reported to the host (and are what the store holds), then the
+/// host's values are written to the store.
+#[doc(hidden)]
+pub fn main_thread_flush(core: &Core, input: &InputEvents, output: &mut OutputEvents) {
+    // Main thread, like state loading: the current generation is exact.
+    let epoch = core.epoch();
+    loop {
+        core.pump_backlog();
+        let Some(e) = core.queue.peek() else { break };
+        let id = clap_id(e.id);
+        match e.kind {
+            EditKind::Begin | EditKind::End => {
+                let pushed = if e.kind == EditKind::Begin {
+                    output.try_push(ParamGestureBeginEvent::new(0, id))
+                } else {
+                    output.try_push(ParamGestureEndEvent::new(0, id))
+                };
+                if !core.host_took(pushed.is_ok()) {
+                    break;
+                }
             }
-            let _ = core.queue.pop();
+            // An edit that predates a state restore is superseded by it.
+            EditKind::Value if e.epoch != epoch => {}
+            EditKind::Value => {
+                // The store has it already (`Port::set`), unless a restore
+                // that was settled at deactivation overwrote it: the edit is
+                // newer than that restore.
+                core.params.set(e.id, e.value);
+                let pushed = output.try_push(ParamValueEvent::new(0, id, Pckn::match_all(), e.value));
+                if !core.host_took(pushed.is_ok()) {
+                    // The host's queue is full: this value and what follows
+                    // stay queued for the next flush or block, in order.
+                    break;
+                }
+            }
         }
-        for event in input.iter() {
-            if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event() {
-                if let Some(id) = param_of(e.param_id()) {
-                    if let Some(plain) = id.desc().sanitize_plain(e.value()) {
-                        core.params.set(id, plain);
-                    }
+        let _ = core.queue.pop();
+    }
+    for event in input.iter() {
+        if let Some(CoreEventSpace::ParamValue(e)) = event.as_core_event() {
+            if let Some(id) = param_of(e.param_id()) {
+                if let Some(plain) = id.desc().sanitize_plain(e.value()) {
+                    core.params.set(id, plain);
                 }
             }
         }

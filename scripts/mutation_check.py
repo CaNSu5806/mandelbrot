@@ -14,8 +14,9 @@ a test that fails anyway would otherwise count as a detection.
 The working tree must be clean for the files involved; every file is restored from the copy read
 before the mutation, also on interruption (SIGINT, SIGTERM, SIGHUP), and the script ends by
 checking that `git diff` is empty for every file it touched. The original of the file being
-mutated is also kept under `target/mutation-backup/` for the duration of the run, so a run that
-was killed outright is repaired by the next start of this script.
+mutated is also kept under `target/mutation-backup/` (with the mutated text) for the duration of
+the run, so a run that was killed outright is repaired by the next start of this script, if the
+file still holds the mutation; a file that was changed since is left alone and the run stops.
 """
 import re
 import signal
@@ -148,7 +149,7 @@ MUTATIONS = [
      "crates/core/src/engine.rs", "let (ol, or) = (soft_ceiling(pl), soft_ceiling(pr));", "let (ol, or) = (pl, pr);",
      CORE + ["--test", "mb06_realtime", "sixteen_coherent_voices"]),
     ("idle-silence", "idle output is not exactly zero (MB-06)",
-     "crates/core/src/engine.rs", "            self.bank.now = self.bank.now.wrapping_add(1);\n            return (0.0, 0.0);", "            self.bank.now = self.bank.now.wrapping_add(1);\n            return (1.0e-20, 0.0);",
+     "crates/core/src/engine.rs", "            // Exact silence when nothing plays.\n            self.bank.now = self.bank.now.wrapping_add(1);\n            return (0.0, 0.0);", "            // Exact silence when nothing plays.\n            self.bank.now = self.bank.now.wrapping_add(1);\n            return (1.0e-20, 0.0);",
      CORE + ["--test", "mb06_realtime", "idle_output_is_exact_silence"]),
     ("lfo-sleeps", "the ratio LFO stops while nothing sounds (MB-06)",
      "crates/core/src/engine.rs", "        self.ratio_lfo = wrap_unit(self.ratio_lfo + self.ratio_rate * self.inv_fs);", "        if self.bank.is_sounding() {\n            self.ratio_lfo = wrap_unit(self.ratio_lfo + self.ratio_rate * self.inv_fs);\n        }",
@@ -314,14 +315,14 @@ MUTATIONS = [
      "crates/core/src/rt.rs", "            if before % 2 == 0 && self.guard.load(Ordering::Acquire) == before {", "            if before == before {",
      CORE + ["--lib", "a_meter_reading_never_mixes_two_blocks"]),
     ("clap-gesture-dropped", "a gesture event the host's queue refuses is dropped (MB-07, MB-09)",
-     "crates/clap/src/lib.rs", "                if pushed.is_err() {\n                    break;\n                }\n                let _ = core.queue.pop();\n            }\n            EditKind::Value => {",
+     "crates/clap/src/lib.rs", "                if !core.host_took(pushed.is_ok()) {\n                    break;\n                }\n                let _ = core.queue.pop();\n            }\n            EditKind::Value => {",
      "                let _ = pushed;\n                let _ = core.queue.pop();\n            }\n            EditKind::Value => {",
      ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_full_host_output_queue"]),
     ("clap-restore-not-republished", "automation published after a restore was posted survives it in the host's read-back (MB-07)",
      "crates/clap/src/lib.rs", "        core.params.set_all(engine.values());\n", "",
      ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_value_the_audio_thread_published"]),
     ("clap-refused-edit-published", "an edit the full backlog refused is still what the host reads back (MB-07)",
-     "crates/clap/src/lib.rs", "                self.0.params.set(id, previous);", "                let _ = previous;",
+     "crates/clap/src/lib.rs", "                self.0.params.replace_if(id, plain, previous);", "                let _ = previous;",
      ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_value_the_full_backlog_refuses"]),
     ("vst3-close-order", "closing the view during a drag ends the gesture from the editor's thread (MB-10, Linux, needs a display)",
      "crates/vst3/src/lib.rs", "        let slot = lock(&self.window).take();\n        if let Some(WindowSlot(w)) = slot {\n            w.close();\n        }\n        self.stop_timer();\n",
@@ -354,6 +355,46 @@ MUTATIONS = [
     ("ci-windows-loses-a-gate-step", "the Windows job stops checking that every test target ran (MB-15)",
      ".github/workflows/ci.yml", "        run: python scripts/check_test_inventory.py test.log", "        run: echo skipped",
      [PY, "Workflows"]),
+    # ---- second review of 2026-12-11 -----------------------------------------------------
+    ("ci-inventory-colour", "the test inventory cannot read a coloured cargo log, as CI writes it (MB-15)",
+     "scripts/check_test_inventory.py", '    for line in ANSI.sub("", log).splitlines():', "    for line in log.splitlines():",
+     [PY, "Inventory"]),
+    ("clap-restore-lost-at-deactivation", "a restore the audio thread never took is lost when the host deactivates (MB-07)",
+     "crates/clap/src/lib.rs", "    settle_untaken_restore(&core.mailbox, &core.params, seen);", "    let _ = (&core.mailbox, seen, settle_untaken_restore);",
+     ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_restore_the_audio_thread_never_took"]),
+    ("clap-refusing-host-stalls", "a host that keeps refusing gesture reports holds back every edit (MB-07, MB-09)",
+     "crates/clap/src/lib.rs", "        if streak < GIVE_UP_AFTER {", "        if streak < u32::MAX {",
+     ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_host_that_keeps_refusing"]),
+    ("clap-gives-up-at-once", "a report the host refused once is dropped (MB-07, MB-09)",
+     "crates/clap/src/lib.rs", "        if streak < GIVE_UP_AFTER {", "        if streak < 1 {",
+     ["-p", "mandelbrot-clap", "--test", "mb07_clap_editor_path", "a_host_that_refuses_for_a_while"]),
+    ("store-unconditional-rollback", "taking a refused edit back overwrites whatever was written meanwhile (MB-07)",
+     "crates/core/src/rt.rs", "        self.values[id.index()].compare_exchange(expected.to_bits(), new.to_bits(), Ordering::Relaxed, Ordering::Relaxed).is_ok()",
+     "        let _ = expected;\n        self.values[id.index()].store(new.to_bits(), Ordering::Relaxed);\n        true",
+     CORE + ["--lib", "rt::tests"]),
+    ("tiny-normalized-kept", "a normalized value of 1e-33 is stored as 9e-34 (MB-06, MB-07, MB-10)",
+     "crates/core/src/params.rs", "n.is_finite().then(|| flush_tiny(self.to_plain(n)).clamp(self.min, self.max))", "n.is_finite().then(|| self.to_plain(n))",
+     CORE + ["--lib", "automation_too_small"]),
+    ("fault-note-end-late", "note ends of the fault path are stamped one sample late (MB-04, MB-06)",
+     "crates/core/src/engine.rs", "            self.bank.panic();\n            self.bank.now = self.bank.now.wrapping_add(1);",
+     "            self.bank.now = self.bank.now.wrapping_add(1);\n            self.bank.panic();",
+     CORE + ["--test", "mb06_realtime", "a_fault_silences"]),
+    ("fault-keeps-voices", "a fault leaves the voices running (MB-06)",
+     "crates/core/src/engine.rs", "            self.faults = self.faults.saturating_add(1);\n            self.bank.panic();", "            self.faults = self.faults.saturating_add(1);",
+     CORE + ["--test", "mb06_realtime", "a_fault_silences"]),
+    ("editor-refused-value-loaded", "a preset whose values the plugin refused is reported as loaded (MB-08)",
+     "crates/editor/src/ui.rs", "            port.rejected_edits() == rejected\n", "            true\n",
+     ["-p", "mandelbrot-editor", "--test", "mb08_editor", "a_full_edit_queue_is_visible"]),
+    ("editor-busy-meter-live", "an incomplete meter reading is shown as live data (MB-08)",
+     "crates/editor/src/ui.rs", "        if let Some((m, seq)) = reading.filter(|(_, seq)| *seq != self.meter_seq) {",
+     "        if let Some((m, seq)) = Some(reading.unwrap_or((Meter::default(), self.meter_seq.wrapping_add(1)))).filter(|(_, seq)| *seq != self.meter_seq) {",
+     ["-p", "mandelbrot-editor", "--test", "mb08_editor", "a_reopened_editor_shows_no_meter"]),
+    ("editor-refused-reports-hidden", "dropped gesture reports are counted but not shown (MB-08)",
+     "crates/editor/src/ui.rs", "        if refused > 0 {", "        if refused > u64::MAX - 1 {",
+     ["-p", "mandelbrot-editor", "--test", "mb08_editor", "diagnostics_from_the_engine"]),
+    ("mutation-repair-overwrites", "repairing an interrupted mutation run overwrites newer work (AGENTS: preserve user work)",
+     "scripts/mutation_check.py", "        if current == mutated:\n            path.write_text(original)", "        if current is not None:\n            path.write_text(original)",
+     [PY, "MutationRepair"]),
     ("ci-unit-tests-not-inventoried", "a package's unit tests can be filtered out unnoticed (MB-15)",
      "scripts/check_test_inventory.py", '            targets.append(f"unit:{crate_name(member)}")', "            pass",
      [PY, "Inventory"]),
@@ -379,15 +420,54 @@ def run_test(args):
     return p.returncode, ran, built, failed
 
 
+def save_backup(rel, original, mutated):
+    """Records, before a file is mutated, its original and its mutated text.
+
+    Written to a temporary name and renamed, so a backup is either complete or absent."""
+    import json
+    import os
+
+    saved = BACKUP / (str(rel) + ".json")
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    partial = saved.with_name(saved.name + ".partial")
+    partial.write_text(json.dumps({"file": str(rel), "original": original, "mutated": mutated}))
+    os.replace(partial, saved)
+    return saved
+
+
 def repair_interrupted_run():
-    """Puts back a file that a killed run left mutated (its original is in the backup folder)."""
+    """Puts back a file that a killed run left mutated. Returns False if it refused to.
+
+    Only a file that still holds exactly the mutated text is restored. A file that was changed
+    since (someone repaired or edited it) is left alone and so is its backup: overwriting it with
+    the old original would destroy newer work. The user decides; the run stops."""
+    import json
+
     if not BACKUP.is_dir():
-        return
-    for saved in sorted(p for p in BACKUP.rglob("*") if p.is_file()):
-        rel = saved.relative_to(BACKUP)
-        (ROOT / rel).write_bytes(saved.read_bytes())
+        return True
+    ok = True
+    for partial in BACKUP.rglob("*.partial"):
+        partial.unlink()  # a backup that was never completed: its mutation was never applied
+    for saved in sorted(BACKUP.rglob("*.json")):
+        try:
+            record = json.loads(saved.read_text())
+            rel, original, mutated = record["file"], record["original"], record["mutated"]
+        except (ValueError, KeyError, TypeError):
+            print(f"{saved}: unreadable backup of an interrupted run; nothing was restored from it", flush=True)
+            ok = False
+            continue
+        path = ROOT / rel
+        current = path.read_text() if path.exists() else None
+        if current == mutated:
+            path.write_text(original)
+            print(f"restored {rel} from an interrupted run", flush=True)
+        elif current != original:
+            print(f"{rel} was changed after an interrupted run left it mutated; it was NOT restored."
+                  f" Compare it with the original in {saved}, then delete that file.", flush=True)
+            ok = False
+            continue
         saved.unlink()
-        print(f"restored {rel} from an interrupted run", flush=True)
+    return ok
 
 
 def baseline(args, cache):
@@ -429,7 +509,8 @@ def main():
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), interrupted)
-    repair_interrupted_run()
+    if not repair_interrupted_run():
+        sys.exit(2)
     rows = []
     ok = True
     touched = set()
@@ -461,11 +542,10 @@ def main():
             continue
         touched.add(rel)
         t0 = time.time()
-        saved = BACKUP / rel
-        saved.parent.mkdir(parents=True, exist_ok=True)
-        saved.write_text(original)
+        mutated = original.replace(old, new)
+        saved = save_backup(rel, original, mutated)
         try:
-            path.write_text(original.replace(old, new))
+            path.write_text(mutated)
             code, ran, built, failed = run_test(args)
         finally:
             path.write_text(original)

@@ -187,6 +187,8 @@ pub struct Engine {
     peak_r: f32,
     pre_peak: f32,
     faults: u32,
+    /// Set by [`Engine::inject_fault`] (tests only).
+    fault_injected: bool,
     event_overflows: u32,
     malformed: u32,
     depth_now: f64,
@@ -243,6 +245,7 @@ impl Engine {
             peak_r: 0.0,
             pre_peak: 0.0,
             faults: 0,
+            fault_injected: false,
             event_overflows: 0,
             malformed: 0,
             depth_now: 0.0,
@@ -467,16 +470,17 @@ impl Engine {
             smooth: self.k_smooth,
         };
         let (l, r) = self.bank.render(&self.shared, &self.table, &self.bend_ratio, depth_base, &env, self.cache);
-        self.bank.now = self.bank.now.wrapping_add(1);
         let g = VOICE_HEADROOM * self.gain as f32;
         let (pl, pr) = (l * g, r * g);
-        if !(pl.is_finite() && pr.is_finite()) {
+        if !(pl.is_finite() && pr.is_finite()) || std::mem::take(&mut self.fault_injected) {
             // A fault, never expected with admitted input: silence, every
-            // voice ended (and reported as ended), and a count.
+            // voice ended (and reported as ended at this sample), and a count.
             self.faults = self.faults.saturating_add(1);
             self.bank.panic();
+            self.bank.now = self.bank.now.wrapping_add(1);
             return (0.0, 0.0);
         }
+        self.bank.now = self.bank.now.wrapping_add(1);
         self.pre_peak = self.pre_peak.max(pl.abs()).max(pr.abs());
         let (ol, or) = (soft_ceiling(pl), soft_ceiling(pr));
         self.peak_l = self.peak_l.max(ol.abs());
@@ -552,6 +556,14 @@ impl Engine {
     #[doc(hidden)]
     pub fn subnormal_amplitudes(&self) -> usize {
         self.bank.subnormal_amplitudes() + self.shared.w.iter().filter(|w| w.is_subnormal()).count()
+    }
+
+    /// Test hook: the next sample that has voices to render is treated as a
+    /// non-finite result, so the fault path (which admitted input never
+    /// reaches) can be tested.
+    #[doc(hidden)]
+    pub fn inject_fault(&mut self) {
+        self.fault_injected = true;
     }
 
     /// `true` if every sample of the last [`process_block`](Self::process_block) was exactly zero.

@@ -25,15 +25,22 @@ pub trait HostPort: Send + Sync {
     fn set(&self, id: ParamId, plain: f64);
     /// The gesture is complete.
     fn end(&self, id: ParamId);
-    /// Real measurements from the audio thread and their publish counter,
-    /// or `None` when this instance has no telemetry path to the editor.
-    /// The editor then says so; it never invents meter data.
-    fn meter(&self) -> Option<(Meter, u32)>;
+    /// Real measurements from the audio thread and their publish counter.
+    /// `None`: this instance has no telemetry path to the editor (the editor
+    /// says so). `Some(None)`: there is one, but no complete reading this
+    /// time (the audio thread was in the middle of publishing); nothing new
+    /// to show. The editor never invents meter data.
+    fn meter(&self) -> Option<Option<(Meter, u32)>>;
     /// Number of host state restores so far. A change means every value may
     /// have been replaced: an open drag is abandoned.
     fn restore_generation(&self) -> u32;
     /// Editor edits the plugin had to reject because its queue was full.
     fn rejected_edits(&self) -> u64;
+    /// Reports of editor edits (gesture begin and end) the plugin dropped
+    /// because the host kept refusing them. The edits themselves were applied.
+    fn refused_reports(&self) -> u64 {
+        0
+    }
     /// The editor finished a frame and holds no lock. An adapter that has
     /// to call the host from the editor's thread does it here, never from
     /// inside `begin`/`set`/`end`: a host may call straight back into the
@@ -75,6 +82,11 @@ pub struct LoopbackPort {
     pub restores: AtomicU32,
     /// When set, `begin` refuses (a full edit queue).
     pub refuse: AtomicBool,
+    /// When set, `set` refuses (the queue had room for a gesture's begin and
+    /// end but not for its value).
+    pub refuse_values: AtomicBool,
+    /// When set, the meter has no complete reading (a publish in progress).
+    pub meter_busy: AtomicBool,
     pub rejected: AtomicU64,
 }
 
@@ -113,14 +125,19 @@ impl HostPort for LoopbackPort {
         true
     }
     fn set(&self, id: ParamId, plain: f64) {
+        if self.refuse_values.load(Ordering::Relaxed) {
+            self.rejected.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         self.params.set(id, plain);
         self.events.lock().unwrap().push(PortEvent::Set(id, plain));
     }
     fn end(&self, id: ParamId) {
         self.events.lock().unwrap().push(PortEvent::End(id));
     }
-    fn meter(&self) -> Option<(Meter, u32)> {
-        self.meter.as_ref().map(|m| m.take())
+    fn meter(&self) -> Option<Option<(Meter, u32)>> {
+        let busy = self.meter_busy.load(Ordering::Relaxed);
+        self.meter.as_ref().map(|m| if busy { None } else { m.take() })
     }
     fn restore_generation(&self) -> u32 {
         self.restores.load(Ordering::Acquire)

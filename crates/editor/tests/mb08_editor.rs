@@ -396,6 +396,17 @@ fn a_full_edit_queue_is_visible_and_breaks_nothing() {
     assert_eq!(values(&h), before);
     assert!(has_text(&h, "not taking edits"), "the user is told");
     assert!(has_text(&h, "edit(s) rejected"), "and the count stays visible");
+    // The queue may have room for a gesture's begin and end but not its value:
+    // that preset is not loaded either.
+    h.state().port.refuse.store(false, Ordering::Relaxed);
+    h.state().port.refuse_values.store(true, Ordering::Relaxed);
+    choose_preset(&mut h, "Glass Cathedral");
+    assert_eq!(values(&h), before);
+    assert!(!has_text(&h, "Loaded Glass Cathedral"), "a patch whose values were refused must not be reported as loaded");
+    assert!(has_text(&h, "Not loaded completely"));
+    h.state().port.refuse_values.store(false, Ordering::Relaxed);
+    let _ = h.state().port.take_events();
+    h.state().port.refuse.store(true, Ordering::Relaxed);
     // A preset chosen now is not applied, and the editor does not claim it was.
     choose_preset(&mut h, "Obsidian Bell");
     assert_eq!(values(&h), before);
@@ -618,6 +629,70 @@ fn diagnostics_from_the_engine_are_shown_not_hidden() {
     for line in ["2 internal fault(s)", "3 block(s) carried too many events", "4 note overflow(s)", "5 note end(s) were not collected"] {
         assert!(has_text(&h, line), "missing: {line}");
     }
+    // And the reports of editor edits a host kept refusing (a port that counts them).
+    struct Refusing(LoopbackPort);
+    impl HostPort for Refusing {
+        fn param(&self, id: P) -> f64 {
+            self.0.param(id)
+        }
+        fn begin(&self, id: P) -> bool {
+            self.0.begin(id)
+        }
+        fn set(&self, id: P, plain: f64) {
+            self.0.set(id, plain)
+        }
+        fn end(&self, id: P) {
+            self.0.end(id)
+        }
+        fn meter(&self) -> Option<Option<(Meter, u32)>> {
+            self.0.meter()
+        }
+        fn restore_generation(&self) -> u32 {
+            self.0.restore_generation()
+        }
+        fn rejected_edits(&self) -> u64 {
+            self.0.rejected_edits()
+        }
+        fn refused_reports(&self) -> u64 {
+            7
+        }
+    }
+    let port = Refusing(LoopbackPort::new(&ParamValues::default(), true));
+    let mut ui = EditorUi::new();
+    ui.preset_dir = None;
+    let mut h = Harness::builder().with_size(egui::vec2(1100.0, 1300.0)).build_ui_state(|ui, ed: &mut EditorUi| ed.draw(ui, &port), ui);
+    h.run();
+    assert!(h.query_all_by_label_contains("7 gesture report(s) dropped").next().is_some(), "the refused reports are shown");
+}
+
+#[test]
+fn a_reopened_editor_shows_no_meter_until_it_has_a_complete_reading() {
+    // The meter outlives the editor window. An editor opened later, whose
+    // first reading finds the audio thread in the middle of a publish, must
+    // not show an empty set of numbers as live data.
+    let h = harness(Fixture::new(true));
+    let port = h.state().port.clone();
+    let m = Meter { voices: 5, fundamental: 220.0, sample_rate: 48_000.0, ..Meter::default() };
+    for _ in 0..3 {
+        port.meter.as_ref().unwrap().publish(&m);
+    }
+    drop(h);
+    port.meter_busy.store(true, Ordering::Relaxed);
+    let mut ui = EditorUi::new();
+    ui.preset_dir = None;
+    let mut h = harness(Fixture { ui, port: port.clone() });
+    for _ in 0..3 {
+        h.run_steps(1);
+    }
+    assert!(!h.state().ui.meter_live(), "no complete reading yet");
+    h.get_by_label("Meters: audio not running");
+    assert!(!has_text(&h, "Voices 0/16"));
+    // Once a complete reading arrives, it is shown.
+    port.meter_busy.store(false, Ordering::Relaxed);
+    port.meter.as_ref().unwrap().publish(&m);
+    h.run_steps(1);
+    assert!(h.state().ui.meter_live());
+    assert!(has_text(&h, "Voices 5/16"));
 }
 
 #[test]

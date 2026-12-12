@@ -469,10 +469,13 @@ impl ParamDesc {
         plain.is_finite().then(|| flush_tiny(plain).clamp(self.min, self.max))
     }
 
-    /// Automation input in normalized form (VST3): `None` for non-finite.
+    /// Automation input in normalized form (VST3): `None` for non-finite,
+    /// otherwise the plain value with [`flush_tiny`] applied, like
+    /// [`sanitize_plain`](Self::sanitize_plain): what the adapter stores
+    /// must be what the engine plays.
     #[inline]
     pub fn sanitize_normalized(&self, n: f64) -> Option<f64> {
-        n.is_finite().then(|| self.to_plain(n))
+        n.is_finite().then(|| flush_tiny(self.to_plain(n)).clamp(self.min, self.max))
     }
 
     /// State input: only finite values inside the range are valid. Nothing
@@ -620,6 +623,23 @@ mod tests {
 
     /// The contract of TDD §3.3. Changing a line here changes what saved
     /// sessions and host automation mean: IDs and keys are append-only.
+    #[test]
+    fn automation_too_small_to_mean_anything_is_zero_in_both_forms() {
+        for d in DESCRIPTORS.iter() {
+            for tiny in [1.0e-33, -1.0e-33, 1.0e-300, -0.0] {
+                if let Some(v) = d.sanitize_plain(tiny) {
+                    assert!(v.to_bits() == 0f64.to_bits() || v == d.min, "{}: plain {tiny} -> {v}", d.key);
+                }
+                // Normalized: only parameters whose range starts at 0 map a tiny
+                // normalized value to a tiny plain one.
+                let v = d.sanitize_normalized(tiny).unwrap();
+                if d.min == 0.0 {
+                    assert_eq!(v.to_bits(), 0f64.to_bits(), "{}: normalized {tiny} -> {v}", d.key);
+                }
+            }
+        }
+    }
+
     #[test]
     fn stable_schema_snapshot() {
         let expected: [(u32, &str, f64, f64, f64, Mapping); PARAM_COUNT] = [

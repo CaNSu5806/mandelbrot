@@ -171,6 +171,11 @@ const HEADER: &str = "| Case | kHz | Block | Voices | Partials sounding/candidat
 pub fn bench(args: &Args) -> Res<()> {
     let seconds: f64 = args.num("--seconds", 20.0)?;
     let target_minutes: f64 = args.num("--target-minutes", 0.0)?;
+    // The target is defined over 10 minutes of audio (TDD MB-11): checked
+    // before anything runs.
+    if args.flag("--enforce-target") && (target_minutes.is_nan() || target_minutes < 10.0) {
+        return Err("--enforce-target needs --target-minutes 10 or more: the MB-11 target is defined over 10 minutes".into());
+    }
     let mut out = String::new();
     let _ = writeln!(out, "# Benchmark (MB-11)\n");
     let _ = writeln!(
@@ -372,8 +377,10 @@ fn run_soak(minutes: f64, log: &mut String) -> Res<()> {
             ));
         }
     }
+    // Growth is measured from the end of round 3 to the end of the run: only
+    // when at least one round ran after warm-up.
     let growth = match (warm_rss, rss_kib()) {
-        (Some(a), Some(b)) => Some(b as i64 - a as i64),
+        (Some(a), Some(b)) if rounds > 3 => Some(b as i64 - a as i64),
         _ => None,
     };
     say(format!(
@@ -384,7 +391,7 @@ fn run_soak(minutes: f64, log: &mut String) -> Res<()> {
     }
     say(match growth {
         Some(g) => format!("resident set growth after warm-up: {g} KiB"),
-        None if rounds < 3 => "resident set growth: NOT CHECKED, the run was shorter than the three 20-second rounds of warm-up".to_owned(),
+        None if rounds <= 3 => "resident set growth: NOT CHECKED, no round ran after the three 20-second rounds of warm-up".to_owned(),
         None => "resident set growth: NOT CHECKED, the resident set size is not available on this system".to_owned(),
     });
     if let Some(g) = growth {

@@ -179,10 +179,12 @@ fn a_value_too_small_to_mean_anything_is_stored_as_zero_everywhere() {
     // into subnormal arithmetic in the voices. Documents, automation and
     // the engine all take it as exactly 0, so they never disagree.
     let text = String::from_utf8(PluginState::new(ParamValues::default()).to_bytes()).unwrap();
-    let doc = text.replace("\"decay\": 0.55", "\"decay\": 1e-300").replace("\"spread\": 0.5", "\"spread\": -0.0");
-    assert_ne!(doc, text, "the default document changed: adjust the replacements");
+    let tiny = text.replace("\"decay\": 0.55", "\"decay\": 1e-300");
+    let doc = tiny.replace("\"spread\": 0.3", "\"spread\": -0.0");
+    assert!(tiny != text && doc != tiny, "the default document changed: adjust the replacements");
     let state = PluginState::from_bytes(doc.as_bytes()).expect("a tiny value is in range");
     assert_eq!(state.params.get(P::Decay).to_bits(), 0f64.to_bits());
+    assert_eq!(state.params.get(P::Spread).to_bits(), 0f64.to_bits(), "-0.0 is stored as +0.0");
     let mut e = engine(FS, &ParamValues::default());
     e.handle(&mb_core::midi::EventKind::Param { id: P::Decay, plain: 4.0e-31 });
     assert_eq!(e.values().get(P::Decay).to_bits(), 0f64.to_bits());
