@@ -20,7 +20,9 @@ code, for Linux and for a Windows build of the same sources. What is open is lis
 needs a person (listening), a sound card, a host or tool that is not installed, or an authorization (pushing, so
 that CI and the release dry run can run; downloading validators).
 
-Plugin code: commit `77a03a2`. Later commits change verification scripts, one test's platform condition and records.
+Two adversarial reviews were made (`docs/verification/review-2026-12-11.md`): 23 findings, then 13 in the fixes
+of the first and in the test tooling; every one was resolved and has a test. Plugin code: commit `2f39430`. The
+commit after it changes the host-journey driver and records.
 
 ## Machine
 
@@ -33,13 +35,13 @@ that Windows 11 through WSL interop: not MSVC.
 | Slice | State | Evidence |
 |---|---|---|
 | A. Workspace, schema, tree math, oscillator (MB-01, MB-02) | DONE | `mb01_spectral_math` 10, `mb02_pitch_alias` 7 |
-| B. Envelope, voices, note ownership, engine, timeline, real time (MB-03 … MB-06) | DONE | `mb03_motion_stereo` 9, `mb04_notes` 16, `mb05_timing` 9, `mb06_realtime` 8; soak |
-| C. State, presets, tools, CLAP (MB-07, MB-09, MB-12) | DONE, except listening (owner) | `mb07_state` 6, `mb07_clap_editor_path` 9, `mb09_clap_abi` 15, `mb09_clap_gui` 1, listening manifest |
-| D. Editor, VST3 (MB-08, MB-10) | DONE | `mb08_editor` 16, `mb10_vst3_abi` 14, `mb10_vst3_gui` 1 |
+| B. Envelope, voices, note ownership, engine, timeline, real time (MB-03 … MB-06) | DONE | `mb03_motion_stereo` 9, `mb04_notes` 16, `mb05_timing` 9, `mb06_realtime` 9; soak |
+| C. State, presets, tools, CLAP (MB-07, MB-09, MB-12) | DONE, except listening (owner) | `mb07_state` 6, `mb07_clap_editor_path` 12, `mb09_clap_abi` 15, `mb09_clap_gui` 1, listening manifest |
+| D. Editor, VST3 (MB-08, MB-10) | DONE | `mb08_editor` 17, `mb10_vst3_abi` 15, `mb10_vst3_gui` 1 |
 | E. Performance, mutation, hosts, validators, review (MB-11, MB-12, MB-14) | PARTIAL | bench, soak, mutation, rawDAWg journey, review: done. Validators, other hosts, listening, real device: open |
 | F. Packaging, CI, release, documents (MB-13, MB-15) | PARTIAL | packages, ABI smoke, release scripts and their tests, local replay of the release build: done. The workflows have never run |
 
-## Last gate run (final code, 2026-12-11)
+## Last gate run (final code, 2026-12-11/12)
 
 Exit status 0 for every line unless said otherwise. Logs in [docs/verification/logs/](docs/verification/logs/).
 
@@ -48,21 +50,21 @@ Exit status 0 for every line unless said otherwise. Logs in [docs/verification/l
 | `cargo fmt --all -- --check` | clean |
 | `cargo clippy --workspace --all-targets --locked -- -D warnings` | clean |
 | `cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings` | clean |
-| `MB_REQUIRE_DISPLAY=1 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --no-fail-fast` | 186 passed, 0 failed, 17 targets |
+| `MB_REQUIRE_DISPLAY=1 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --no-fail-fast` | 193 passed, 0 failed, 17 targets |
 | `python3 scripts/check_test_inventory.py <that log>` | all 17 test targets ran and passed |
-| `scripts/windows_gnu_tests.sh` (gnu build, run on Windows 11) | 185 passed, 0 failed, 18 executables |
+| `scripts/windows_gnu_tests.sh` (gnu build, run on Windows 11) | 193 passed, 0 failed, 18 executables; every test target ran |
 | `cargo build --workspace --release --locked` | built |
 | `cargo deny check licenses sources` | licenses ok, sources ok |
 | `cargo xtask package` | `dist/mandelbrot-0.1.0-linux-x86_64`; `sha256sum -c SHA256SUMS` all OK |
 | `cargo xtask abi-smoke --package dist/mandelbrot-0.1.0-linux-x86_64 --expect-version 0.1.0` | passed: both formats bit-identical to the engine |
 | `cargo xtask package --target x86_64-pc-windows-gnu`, then `xtask.exe abi-smoke --package …` on Windows | passed |
-| `python3 scripts/test_release_scripts.py --package` | 40 tests OK |
+| `python3 scripts/test_release_scripts.py --package` | 45 tests OK |
 | `python3 scripts/mutation_check.py --out docs/verification/mutation.md` | 103 of 103 killed; tree restored |
-| `cargo xtask bench --seconds 20 --target-minutes 10 --out docs/verification/bench.md` | written; MB-11 target: p99 22.8 % (met), slowest block 234.8 % (not met) |
+| `cargo xtask bench --seconds 20 --target-minutes 10 --out docs/verification/bench.md` | written; MB-11 target: p99 21.0 % (met), slowest block 128.1 % (not met; 1 block of 225 000) |
 | `cargo xtask soak --minutes 30 --log docs/verification/logs/soak.txt` | passed: 90 engine instances, 272 501 blocks, 2.5 hours of audio at four sample rates under random admissible input; every sample finite and at or below 0.99 (largest 0.9889), fault count 0, resident set growth 0 KiB |
 | `cargo xtask listen --out artifacts/listening --manifest docs/verification/listening-manifest.md` | 42 files; closest presets 4.8 dB apart |
 | `cargo xtask render --preset "Golden Spiral" --input chord --seconds 10 --out artifacts/golden.wav` | written, ends in silence |
-| `python3 scripts/rawdawg_journey.py …` (unmodified rawDAWg `ef18f64`, isolated) | 35 checks passed, 0 failed (after disturbed runs, see `docs/verification/rawdawg.md`) |
+| `python3 scripts/rawdawg_journey.py …` (unmodified rawDAWg `ef18f64`, isolated) | 35 checks passed, 0 failed, on the final build (after failed and disturbed runs, see `docs/verification/rawdawg.md`) |
 | Release build path replayed in a clean clone (resolve 0.1.1, stamp, package, archive, unpack, smoke test) | passed; no tag |
 
 ## Open gates
@@ -71,7 +73,7 @@ Exit status 0 for every line unless said otherwise. Logs in [docs/verification/l
 |---|---|---|
 | Human listening (MB-12) | NOT RUN | Needs ears and a sound device. `cargo xtask listen --out artifacts/listening`, then the checklist at the end of `docs/verification/listening-manifest.md`. |
 | Real audio device: xruns, latency (MB-11) | BLOCKED | The machine has no sound card. On one that has: a host at 48 kHz / 128 frames, 16 voices of "Singularity" held for 10 minutes, watch the host's xrun counter. |
-| MB-11 maximum (slowest block < 100 % of the deadline) | PARTIAL | Met in one of four runs here; the outliers are the scheduler (WSL2, normal priority). On a physical machine: `cargo xtask bench --seconds 20 --target-minutes 10 --enforce-target`. |
+| MB-11 maximum (slowest block < 100 % of the deadline) | PARTIAL | Met in one of five runs here (1 to 9 blocks of 225 000 over in the others); the outliers are most likely the scheduler (WSL2, normal priority), not proven. On a physical machine: `cargo xtask bench --seconds 20 --target-minutes 10 --enforce-target`. |
 | clap-validator, pluginval (MB-14) | NOT RUN | Neither is on the machine. Running a downloaded binary needs the owner's approval. Commands in `docs/verification/hosts-and-validators.md`. |
 | Steinberg `validator` (MB-14) | NOT RUN | Needs the VST3 SDK built from source. |
 | A second host per format; any host on Windows (MB-14) | NOT RUN | None installed. rawDAWg on Windows would use the owner's live settings (its settings folder cannot be redirected). |

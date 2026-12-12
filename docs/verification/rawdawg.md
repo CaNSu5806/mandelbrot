@@ -82,21 +82,29 @@ open. None of them is worked around in Mandelbrot.
 ## Reliability of the driver
 
 The journey uses the desktop's one pointer, which it shares with whoever is at the machine, and it depends on the
-window manager putting windows where it is asked to. Both made runs fail at scattered places while this was being
-set up (a click that did not register, a drag that ended somewhere else), always at a different step. Two causes
-were found and handled:
+window manager putting windows where it is asked to and on rawDAWg registering clicks. All three made runs fail at
+scattered places while this was being set up. What the driver does about each:
 
-* Coordinates were taken before the window manager had moved the plugin window clear of the host's controls. The
-  driver now waits until the window rests at its new place.
-* A pointer moved by someone else sends clicks anywhere. The driver now compares the pointer with where it put it
-  before and after every click and at the end of every drag. A run in which they differ ends as **DISTURBED** (exit
-  status 3), which is neither a pass nor a finding about the plugin, and has to be repeated.
+* **Window moves.** Coordinates were taken before the window manager had moved the plugin window clear of the
+  host's controls. The driver waits until the window rests at its new place.
+* **Someone else's input.** A pointer moved by someone else sends clicks anywhere. The driver compares the pointer
+  with where it put it before and after every click and at the end of every drag, and it presses only when the
+  window it aims at is the one under the pointer (a covering window gets no click). A run in which any of this does
+  not hold ends as **DISTURBED** (exit status 3): neither a pass nor a finding about the plugin; repeat it. Under
+  WSLg the X pointer also follows the real mouse when it passes over these windows, and it moves to the real mouse
+  when a new window maps; so the pointer is not checked after the one click that opens a window (where that press
+  landed is checked just before it).
+* **Clicks rawDAWg did not register.** The click on "Open plugin window" sometimes does nothing; the editor opens
+  normally when clicked again. The driver clicks that button until the window exists, at most three times; the
+  window must exist, or the run fails.
 
-With the final plugin build the journey was run eight times: four runs failed between one and seven checks before
-these two changes (one more passed), and the three runs after them passed with no disturbance reported. The recorded
-log is the last of those. A failed check is never turned into a pass; when a run fails, the screenshots around the
-failed step (`artifacts/rawdawg/`) show what the host and the editor looked like.
+A missing screenshot fails its check, and screenshots of an earlier run are deleted at the start, so a step that did
+not happen cannot pass by comparison with an old picture.
 
-The earlier failures are not explained beyond doubt, since the driver could not yet tell a disturbed run from a
-real failure. Every one of them was at a host-side click or drag (opening the plugin window, Play, File › Save, a
-slider), none was a plugin result that came out wrong after the input had demonstrably arrived.
+Tally. With the plugin build of the first review (`77a03a2`): four runs failed before the first two measures (one
+more passed), then three passed. With the build of the second review (`2f39430`): one run failed (the plugin window
+did not open; the journey then crashed on the missing screenshot), three ended DISTURBED (in one of them every check
+passed), and after the last two measures the run passed; that run is the recorded log. A failed check is never
+turned into a pass; when a run fails, the screenshots around the failed step (`artifacts/rawdawg/`) show what the
+host and the editor looked like. No failure was a plugin result that came out wrong after the input had
+demonstrably arrived.

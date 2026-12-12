@@ -570,13 +570,19 @@ def main():
     # run, and the set of files that differ from HEAD is the same as before the first mutation
     # (empty, when the check is run on a clean tree).
     modified_after = modified()
-    if modified_after != modified_before:
-        restored = f"NOT RESTORED: files that differ from HEAD changed from {sorted(modified_before)} to {sorted(modified_after)}"
+    # Judged on the files this check mutated. Other files that changed meanwhile were edited by
+    # someone else; they are named, but they say nothing about the restore.
+    left_changed = (modified_after ^ modified_before) & touched
+    others = sorted((modified_after ^ modified_before) - touched)
+    if left_changed:
+        restored = f"NOT RESTORED: {sorted(left_changed)} differ(s) from HEAD now and did not before"
         ok = False
     elif modified_after & touched:
         restored = "restored to its state before the check (which had uncommitted changes in mutated files: re-run on a clean tree for the record)"
     else:
         restored = "restored: `git diff` is empty for every mutated file"
+    if others:
+        restored += f" (files the check did not mutate changed during the run: {others}; re-run for the record)"
     head = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     lines = [
         "# Mutation checks",

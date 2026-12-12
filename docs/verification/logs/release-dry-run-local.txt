@@ -1,22 +1,19 @@
 Local replay of the Release workflow's dispatch path with dry_run=true, in a disposable clone.
-clone of 41b374221b46df77752a951bde4a7062cb792aa1 (branch impl/mandelbrot-v0.1), clean: 0 changed files
+clone of ff2ad377e365dc1bd2510510cf3ef8facbac3571 (branch impl/mandelbrot-v0.1), clean: 0 changed files
 
 $ EVENT_NAME=workflow_dispatch INPUT_BUMP=patch INPUT_DRY_RUN=true SHA=<HEAD> bash scripts/release/resolve_version.sh
-Base 0.1.0, bump patch -> 0.1.1; building 41b374221b46df77752a951bde4a7062cb792aa1 (dry run: true).
+Base 0.1.0, bump patch -> 0.1.1; building ff2ad377e365dc1bd2510510cf3ef8facbac3571 (dry run: true).
 exit 0
 tag=v0.1.1
 version=0.1.1
-ref=41b374221b46df77752a951bde4a7062cb792aa1
-sha=41b374221b46df77752a951bde4a7062cb792aa1
+ref=ff2ad377e365dc1bd2510510cf3ef8facbac3571
+sha=ff2ad377e365dc1bd2510510cf3ef8facbac3571
 prerelease=false
 dry_run=true
 
 (the CI check for the commit, scripts/release/check_ci.py, needs GitHub's run list: not replayed here)
 
 $ bash scripts/release/stamp_version.sh 0.1.1
-    Updating mandelbrot-editor v0.1.0 (<clone>/crates/editor) -> v0.1.1
-    Updating mandelbrot-vst3 v0.1.0 (<clone>/crates/vst3) -> v0.1.1
-    Updating xtask v0.1.0 (<clone>/xtask) -> v0.1.1
 note: pass `--verbose` to see 3 unchanged dependencies behind latest
 Cargo.lock: only the workspace crates' versions changed (now 0.1.1).
 Stamped version 0.1.1.
@@ -27,20 +24,16 @@ $ git status --short   (the disposable checkout after stamping)
  M Cargo.toml
 
 $ cargo xtask package
-   Compiling mandelbrot-clap v0.1.1 (<clone>/crates/clap)
-    Finished `release` profile [optimized] target(s) in 2.15s
+    Finished `release` profile [optimized] target(s) in 2.33s
 packaged <clone>/dist/mandelbrot-0.1.1-linux-x86_64
 4005b208c05621fb46f4627a49cd14f4612114e9ab4561f2f47f717c8a28fe0e  INSTALL.txt
 8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE
-9402b2606023d34730548272344596ad037bfa770be0ecbf17be8fb483c6c525  Mandelbrot.clap
-83b5256db7b81522c2f3b1dc198b03d789ae3d574ab1a5272d883d1fc2d44ea0  Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so
+38d28ed8e44aa5da53c2c0faa64fadd8acb29b07a15c40c6fac28897ef1a4f9a  Mandelbrot.clap
+8ea6c36e185f0f5630e75f2718fbc377d1abdf27d01e47667dfda18b1661778f  Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so
 c4c887eae5f04cb5f11a3de216ef98590bf6eb7a5930db58c1cfa185a24c806b  THIRD-PARTY-NOTICES.md
 exit 0
 
 $ bash scripts/release/archive.sh 0.1.1 linux
-Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so: OK
-THIRD-PARTY-NOTICES.md: OK
-    Finished `release` profile [optimized] target(s) in 0.13s
      Running `target/release/xtask abi-smoke --package target/release-smoke/mandelbrot-0.1.1-linux-x86_64 --expect-version 0.1.1`
 PACKAGE target/release-smoke/mandelbrot-0.1.1-linux-x86_64
   ok  exactly the payload, every checksum matches, named for version 0.1.1
@@ -66,37 +59,18 @@ Archive target/release-archives/mandelbrot-0.1.1-linux-x86_64.tar.gz passed its 
 exit 0
 
 $ ls -la target/release-archives
-total 6196
-drwxr-xr-x 2 user user    4096 Dec 11 20:14 .
-drwxr-xr-x 5 user user    4096 Dec 11 20:14 ..
--rw-r--r-- 1 user user 6334854 Dec 11 20:14 mandelbrot-0.1.1-linux-x86_64.tar.gz
+total 6200
+drwxr-xr-x 2 user user    4096 Dec 11 21:40 .
+drwxr-xr-x 5 user user    4096 Dec 11 21:40 ..
+-rw-r--r-- 1 user user 6337376 Dec 11 21:40 mandelbrot-0.1.1-linux-x86_64.tar.gz
 
 $ git tag --list   (no tag is created by a dry run)
 (none)
 
-$ bash scripts/release/notes.sh 0.1.1 v0.1.1 rawdawg-audio/mandelbrot   (the release notes that would be attached)
+$ bash scripts/release/notes.sh 0.1.1 v0.1.1 rawdawg-audio/mandelbrot | head -3
 **Mandelbrot 0.1.1**: a recursive spectral synthesizer (an instrument), as CLAP and VST3.
 
 > Packages are **unsigned**. Release gates that need real audio hardware, manual
-> listening or independent hosts are tracked as open in
-> [PROGRESS.md](https://github.com/rawdawg-audio/mandelbrot/blob/v0.1.1/PROGRESS.md).
-
-| Platform | File |
-|---|---|
-| Ubuntu (x86-64) | `mandelbrot-0.1.1-linux-x86_64.tar.gz` |
-| Windows (x64) | `mandelbrot-0.1.1-windows-x86_64.zip` |
-
-Each archive holds `Mandelbrot.clap`, the `Mandelbrot.vst3` bundle, the licence,
-the third-party notices and `INSTALL.txt`. No administrator rights are needed:
-
-| | CLAP | VST3 |
-|---|---|---|
-| Ubuntu | `~/.clap/` | `~/.vst3/` |
-| Windows | `%LOCALAPPDATA%\Programs\Common\CLAP\` | `%LOCALAPPDATA%\Programs\Common\VST3\` |
-
-Copy the two items there, rescan plugins in your host and add Mandelbrot as an instrument.
-Verify the downloads with `sha256sum -c SHA256SUMS.txt`. See the
-[user guide](https://github.com/rawdawg-audio/mandelbrot/blob/v0.1.1/docs/USER_GUIDE.md).
 exit 0
 
 Not part of this replay, because they exist only on GitHub: the check that CI is green for the commit
