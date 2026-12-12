@@ -1,6 +1,6 @@
 # Mutation checks
 
-Produced by `python3 scripts/mutation_check.py --out docs/verification/mutation.md` at commit `41b3742`.
+Produced by `python3 scripts/mutation_check.py --out docs/verification/mutation.md` at commit `03f027f`.
 Each row breaks one place in production code (the engine, an adapter, the editor, a tool, a release script or a
 workflow), runs the guarding test, and restores the file. KILLED means that test failed, as it must; the last
 column names the test that failed. Every guarding test passed on the unmutated tree first. A mutant that does
@@ -89,7 +89,7 @@ not build would be INVALID, never KILLED.
 | `release-dry-run` | a dry run reaches the publishing job (MB-15) | `python3 scripts/test_release_scripts.py Workflows` | KILLED | test_permissions_are_read_only_except_for_publishing |
 | `release-write-permission` | the build job may write to the repository (MB-15) | `python3 scripts/test_release_scripts.py Workflows` | KILLED | test_permissions_are_read_only_except_for_publishing |
 | `ci-test-subset` | CI on Windows runs a subset of the tests (MB-15) | `python3 scripts/test_release_scripts.py Workflows` | KILLED | test_ci_runs_the_full_gate_on_both_systems_without_a_hard_coded_version |
-| `ci-inventory` | a test target that did not run goes unnoticed (MB-15) | `python3 scripts/test_release_scripts.py Inventory` | KILLED | test_a_complete_log_passes_and_gaps_fail, test_unit_tests_are_test_targets_too |
+| `ci-inventory` | a test target that did not run goes unnoticed (MB-15) | `python3 scripts/test_release_scripts.py Inventory` | KILLED | test_a_coloured_log_is_read_like_a_plain_one, test_a_complete_log_passes_and_gaps_fail, test_unit_tests_are_test_targets_too |
 | `ci-unpinned-action` | a workflow uses an action by tag instead of by commit (MB-15) | `python3 scripts/test_release_scripts.py Workflows` | KILLED | test_every_action_is_pinned_to_a_commit |
 | `denormal-floor` | amplitudes far below audibility are kept, as subnormal numbers (MB-06) | `cargo test --locked -p mandelbrot-core --test mb06_realtime a_weight_that_glides_to_nothing` | KILLED | a_weight_that_glides_to_nothing_never_becomes_a_subnormal_amplitude |
 | `tiny-values-kept` | a parameter value of 1e-300 is not taken as zero (MB-06, MB-07) | `cargo test --locked -p mandelbrot-core --test mb07_state a_value_too_small_to_mean_anything` | KILLED | a_value_too_small_to_mean_anything_is_stored_as_zero_everywhere |
@@ -110,6 +110,18 @@ not build would be INVALID, never KILLED.
 | `pins-loose-accepted` | a dependency without an exact pin passes the audit (MB-15) | `python3 scripts/test_release_scripts.py Pins` | KILLED | test_every_loose_requirement_is_refused, test_input_that_is_not_metadata_is_an_error_not_a_pass |
 | `release-pr-run-counts` | a green pull-request run counts as CI for the commit (MB-15) | `python3 scripts/test_release_scripts.py CheckCi` | KILLED | test_only_a_run_on_a_push_counts |
 | `ci-windows-loses-a-gate-step` | the Windows job stops checking that every test target ran (MB-15) | `python3 scripts/test_release_scripts.py Workflows` | KILLED | test_ci_runs_the_full_gate_on_both_systems_without_a_hard_coded_version |
+| `ci-inventory-colour` | the test inventory cannot read a coloured cargo log, as CI writes it (MB-15) | `python3 scripts/test_release_scripts.py Inventory` | KILLED | test_a_coloured_log_is_read_like_a_plain_one |
+| `clap-restore-lost-at-deactivation` | a restore the audio thread never took is lost when the host deactivates (MB-07) | `cargo test --locked -p mandelbrot-clap --test mb07_clap_editor_path a_restore_the_audio_thread_never_took` | KILLED | a_restore_the_audio_thread_never_took_survives_deactivation |
+| `clap-refusing-host-stalls` | a host that keeps refusing gesture reports holds back every edit (MB-07, MB-09) | `cargo test --locked -p mandelbrot-clap --test mb07_clap_editor_path a_host_that_keeps_refusing` | KILLED | a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits |
+| `clap-gives-up-at-once` | a report the host refused once is dropped (MB-07, MB-09) | `cargo test --locked -p mandelbrot-clap --test mb07_clap_editor_path a_host_that_refuses_for_a_while` | KILLED | a_host_that_refuses_for_a_while_still_gets_every_gesture |
+| `store-unconditional-rollback` | taking a refused edit back overwrites whatever was written meanwhile (MB-07) | `cargo test --locked -p mandelbrot-core --lib rt::tests` | KILLED | rt::tests::shared_params_and_meter |
+| `tiny-normalized-kept` | a normalized value of 1e-33 is stored as 9e-34 (MB-06, MB-07, MB-10) | `cargo test --locked -p mandelbrot-core --lib automation_too_small` | KILLED | params::tests::automation_too_small_to_mean_anything_is_zero_in_both_forms |
+| `fault-note-end-late` | note ends of the fault path are stamped one sample late (MB-04, MB-06) | `cargo test --locked -p mandelbrot-core --test mb06_realtime a_fault_silences` | KILLED | a_fault_silences_ends_every_voice_at_its_sample_and_is_counted |
+| `fault-keeps-voices` | a fault leaves the voices running (MB-06) | `cargo test --locked -p mandelbrot-core --test mb06_realtime a_fault_silences` | KILLED | a_fault_silences_ends_every_voice_at_its_sample_and_is_counted |
+| `editor-refused-value-loaded` | a preset whose values the plugin refused is reported as loaded (MB-08) | `cargo test --locked -p mandelbrot-editor --test mb08_editor a_full_edit_queue_is_visible` | KILLED | a_full_edit_queue_is_visible_and_breaks_nothing |
+| `editor-busy-meter-live` | an incomplete meter reading is shown as live data (MB-08) | `cargo test --locked -p mandelbrot-editor --test mb08_editor a_reopened_editor_shows_no_meter` | KILLED | a_reopened_editor_shows_no_meter_until_it_has_a_complete_reading |
+| `editor-refused-reports-hidden` | dropped gesture reports are counted but not shown (MB-08) | `cargo test --locked -p mandelbrot-editor --test mb08_editor diagnostics_from_the_engine` | KILLED | diagnostics_from_the_engine_are_shown_not_hidden |
+| `mutation-repair-overwrites` | repairing an interrupted mutation run overwrites newer work (AGENTS: preserve user work) | `python3 scripts/test_release_scripts.py MutationRepair` | KILLED | test_a_file_changed_since_is_left_alone_and_the_run_stops |
 | `ci-unit-tests-not-inventoried` | a package's unit tests can be filtered out unnoticed (MB-15) | `python3 scripts/test_release_scripts.py Inventory` | KILLED | test_unit_tests_are_test_targets_too |
 
-103 of 103 mutations killed. Working tree restored: `git diff` is empty for every mutated file.
+115 of 115 mutations killed. Working tree restored: `git diff` is empty for every mutated file.

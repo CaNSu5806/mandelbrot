@@ -24,9 +24,9 @@ card. Rust 1.99.0.
 | `cargo xtask package` and `sha256sum -c SHA256SUMS` | PASS (Linux); PASS for a Windows gnu-build package | [hosts-and-validators.md](hosts-and-validators.md#packages) |
 | `cargo xtask abi-smoke --package …` (both formats loaded from the package, audio bit-identical to the engine) | PASS (Linux); PASS for the Windows gnu-build package, run on Windows | [logs/abi-smoke-linux.txt](logs/abi-smoke-linux.txt), [logs/package-abi-smoke-windows-gnu.txt](logs/package-abi-smoke-windows-gnu.txt) |
 | `python3 scripts/test_release_scripts.py --package` | PASS: 45 tests | [logs/gates-linux.txt](logs/gates-linux.txt) |
-| `python3 scripts/mutation_check.py` | PASS: **103 of 103 mutations killed**, each by a named test that passes without the mutation; tree restored | [mutation.md](mutation.md) |
+| `python3 scripts/mutation_check.py` | PASS: **115 of 115 mutations killed**, each by a named test that passes without the mutation; tree restored | [mutation.md](mutation.md) |
 | `cargo xtask bench --seconds 20 --target-minutes 10` | PARTIAL: p99 within the MB-11 target in every run, the slowest block not | [bench.md](bench.md), below |
-| `cargo xtask soak --minutes 30` | PASS: 272 501 blocks (2.5 hours of audio) of random admissible input at four sample rates; every sample finite and at or below 0.99, fault count 0, resident set growth 0 KiB | [logs/soak.txt](logs/soak.txt) |
+| `cargo xtask soak --minutes 30` | PASS: 270 583 blocks (2.5 hours of audio) of random admissible input at four sample rates; every sample finite and at or below 0.99, fault count 0, resident set growth 0 KiB | [logs/soak.txt](logs/soak.txt) |
 | `cargo xtask listen` | PASS as a tool: 42 files, manifest and hashes. **Listening itself NOT RUN** | [listening-manifest.md](listening-manifest.md) |
 | rawDAWg journey, Linux, CLAP and VST3, isolated | PASS: 35 machine-checked results; what it does not cover is listed | [rawdawg.md](rawdawg.md), [logs/rawdawg-journey.txt](logs/rawdawg-journey.txt) |
 | clap-validator, pluginval, Steinberg validator | NOT RUN: need approval to download and run | [hosts-and-validators.md](hosts-and-validators.md#validators) |

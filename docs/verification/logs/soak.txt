@@ -1,10 +1,10 @@
 soak: 30 minutes, Mandelbrot 0.1.0, 12th Gen Intel(R) Core(TM) i7-12650H on linux 5.15.167.4-microsoft-standard-WSL2
-  15 rounds, 35745 blocks, 0.3 hours of audio, peak 0.9859, resident set 3132 KiB
-  30 rounds, 83119 blocks, 0.8 hours of audio, peak 0.9859, resident set 3132 KiB
-  45 rounds, 132644 blocks, 1.2 hours of audio, peak 0.9859, resident set 3132 KiB
-  60 rounds, 180328 blocks, 1.7 hours of audio, peak 0.9859, resident set 3132 KiB
-  75 rounds, 225868 blocks, 2.1 hours of audio, peak 0.9889, resident set 3132 KiB
-  90 rounds, 272501 blocks, 2.5 hours of audio, peak 0.9889, resident set 3132 KiB
-soak finished: 90 engine instances, 272501 blocks, 434081840 frames, largest output peak 0.9889 (ceiling 0.99), largest pre-ceiling peak 1.525, 2295481 steals
+  15 rounds, 36748 blocks, 0.3 hours of audio, peak 0.9876, resident set 3044 KiB
+  30 rounds, 77668 blocks, 0.7 hours of audio, peak 0.9881, resident set 3044 KiB
+  45 rounds, 127305 blocks, 1.2 hours of audio, peak 0.9890, resident set 3044 KiB
+  60 rounds, 173491 blocks, 1.6 hours of audio, peak 0.9890, resident set 3044 KiB
+  75 rounds, 221142 blocks, 2.0 hours of audio, peak 0.9890, resident set 3044 KiB
+  90 rounds, 270583 blocks, 2.5 hours of audio, peak 0.9890, resident set 3044 KiB
+soak finished: 90 engine instances, 270583 blocks, 431011464 frames, largest output peak 0.9890 (ceiling 0.99), largest pre-ceiling peak 1.549, 2280475 steals
 resident set growth after warm-up: 0 KiB
 no invariant violation: every sample finite and at or below the ceiling, fault count 0, no overflow counters

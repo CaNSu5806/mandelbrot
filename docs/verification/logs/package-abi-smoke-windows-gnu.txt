@@ -1,13 +1,14 @@
+commit 03f027f
    Compiling mandelbrot-clap v0.1.0 (<repo>/crates/clap)
-    Finished `release` profile [optimized] target(s) in 31.62s
+    Finished `release` profile [optimized] target(s) in 3.59s
 packaged <repo>/dist/mandelbrot-0.1.0-windows-x86_64
 4005b208c05621fb46f4627a49cd14f4612114e9ab4561f2f47f717c8a28fe0e  INSTALL.txt
 8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE
-008027c94cb0f671ac79afbd1aea35ffedd5447f298de51c63510c3690884c48  Mandelbrot.clap
-e801ed5f93328df62e6f9e0b2b372f9cc9f7783df17b48aba35750a66a3ad9be  Mandelbrot.vst3/Contents/x86_64-win/Mandelbrot.vst3
+d83cd08a06e44c20d3baae0a2383380406f84fb31e9a384f246de924aa2ce11c  Mandelbrot.clap
+2c14a4be8eafdec2520da26faba68288d71a5800526b817f489d0703330bc4c9  Mandelbrot.vst3/Contents/x86_64-win/Mandelbrot.vst3
 63cc67a65d453175cf1fcf886f39d328b87bd7680d8fa54702ae5ad3497d92af  THIRD-PARTY-NOTICES.md
 package exit 0
-    Finished `release` profile [optimized] target(s) in 10.47s
+    Finished `release` profile [optimized] target(s) in 8.85s
 PACKAGE dist/mandelbrot-0.1.0-windows-x86_64
   ok  exactly the payload, every checksum matches, named for version 0.1.0
 CLAP  dist/mandelbrot-0.1.0-windows-x86_64\Mandelbrot.clap

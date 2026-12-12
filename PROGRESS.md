@@ -59,9 +59,9 @@ Exit status 0 for every line unless said otherwise. Logs in [docs/verification/l
 | `cargo xtask abi-smoke --package dist/mandelbrot-0.1.0-linux-x86_64 --expect-version 0.1.0` | passed: both formats bit-identical to the engine |
 | `cargo xtask package --target x86_64-pc-windows-gnu`, then `xtask.exe abi-smoke --package …` on Windows | passed |
 | `python3 scripts/test_release_scripts.py --package` | 45 tests OK |
-| `python3 scripts/mutation_check.py --out docs/verification/mutation.md` | 103 of 103 killed; tree restored |
+| `python3 scripts/mutation_check.py --out docs/verification/mutation.md` | 115 of 115 killed, each guarding test passing without its mutation first; tree restored |
 | `cargo xtask bench --seconds 20 --target-minutes 10 --out docs/verification/bench.md` | written; MB-11 target: p99 21.0 % (met), slowest block 128.1 % (not met; 1 block of 225 000) |
-| `cargo xtask soak --minutes 30 --log docs/verification/logs/soak.txt` | passed: 90 engine instances, 272 501 blocks, 2.5 hours of audio at four sample rates under random admissible input; every sample finite and at or below 0.99 (largest 0.9889), fault count 0, resident set growth 0 KiB |
+| `cargo xtask soak --minutes 30 --log docs/verification/logs/soak.txt` | passed: 90 engine instances, 270 583 blocks, 2.5 hours of audio at four sample rates under random admissible input; every sample finite and at or below 0.99 (largest 0.9890), fault count 0, resident set growth 0 KiB |
 | `cargo xtask listen --out artifacts/listening --manifest docs/verification/listening-manifest.md` | 42 files; closest presets 4.8 dB apart |
 | `cargo xtask render --preset "Golden Spiral" --input chord --seconds 10 --out artifacts/golden.wav` | written, ends in silence |
 | `python3 scripts/rawdawg_journey.py …` (unmodified rawDAWg `ef18f64`, isolated) | 35 checks passed, 0 failed, on the final build (after failed and disturbed runs, see `docs/verification/rawdawg.md`) |
