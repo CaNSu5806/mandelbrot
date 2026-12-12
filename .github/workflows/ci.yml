@@ -161,8 +161,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Toolchain
         run: rustup show
+      # cargo-about builds its command only with its `cli` feature; without it `cargo install`
+      # succeeds with a warning and installs nothing. Both tools are run once here, so a
+      # missing one fails this step, not a later one.
       - name: Install the audit tools (pinned)
-        run: cargo install --locked cargo-deny@0.20.2 cargo-about@0.9.2
+        run: |
+          set -euo pipefail
+          cargo install --locked cargo-deny@0.20.2
+          cargo install --locked --features cli cargo-about@0.9.2
+          cargo deny --version
+          cargo about --version
       - name: Licences and sources
         run: cargo deny check licenses sources
       - name: Third-party notices are current

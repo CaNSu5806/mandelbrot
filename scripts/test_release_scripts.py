@@ -624,6 +624,13 @@ class Workflows(unittest.TestCase):
                 self.assertIn(needle, jobs[system], f"the {system} job lost `{needle}`")
         for needle in ("cargo deny check licenses sources", "cargo about generate about.hbs", "scripts/check_pins.py"):
             self.assertIn(needle, jobs["audit"], f"the audit job lost `{needle}`")
+        # cargo-about installs its command only with the `cli` feature (without it, `cargo install`
+        # succeeds and installs nothing: the first CI run failed on that), and each tool is run once
+        # right after it is installed.
+        installs = [line.strip() for line in jobs["audit"].splitlines() if line.strip().startswith("cargo install")]
+        self.assertEqual(installs, ["cargo install --locked cargo-deny@0.20.2", "cargo install --locked --features cli cargo-about@0.9.2"])
+        for check in ("cargo deny --version", "cargo about --version"):
+            self.assertIn(check, jobs["audit"])
         self.assertIn("cancel-in-progress: true", self.ci)
         # No subset of the suite: a `cargo test` line is the whole workspace, or the build of it.
         whole = ("cargo test --workspace --locked --no-fail-fast 2>&1 | tee test.log", "cargo test --workspace --locked --no-run")
