@@ -8,8 +8,8 @@ What was run, where, and with which build. The distinctions matter and are kept 
 * **Windows (gnu build)** means test executables cross-built for `x86_64-pc-windows-gnu` and run on that machine's
   Windows 11 through WSL interop, with its real GPU driver. **It is not the MSVC build** that CI makes and a release
   ships.
-* **Windows (MSVC)** and **Ubuntu on GitHub's runners** exist only in the workflows. The workflows have **never
-  been run**: nothing was pushed (not authorized).
+* **Windows (MSVC)** and **Ubuntu on GitHub's runners** exist only in the CI workflow. Its first run (pull request
+  #1) passed the Ubuntu job; the Windows job has not completed a run yet (see "Workflows").
 
 ## Automated ABI tests (run with every `cargo test`)
 
@@ -63,10 +63,10 @@ The clean clone also shows that a fresh checkout builds with `--locked` on Linux
 
 | Workflow | Status |
 |---|---|
-| `.github/workflows/ci.yml` (Ubuntu 22.04 and Windows 2022: format, clippy, all tests, inventory of the tests that ran, release build, package, ABI smoke, release-script tests, benchmark; licence audit, notices freshness, dependency pins) | **Never run.** Its logic is covered statically and with negative cases by `scripts/test_release_scripts.py` (42 tests, 45 with a package). Each of the two reviews found a reason it could never pass (a pin check that matched `resolver = "2"`; a test inventory that could not read cargo's coloured output); both were reproduced, fixed and tested ([review](review-2026-12-11.md)). Whether a job is green on GitHub is unknown until it runs. |
+| `.github/workflows/ci.yml` (Ubuntu 22.04 and Windows 2022: format, clippy, all tests, inventory of the tests that ran, release build, package, ABI smoke, release-script tests, benchmark; licence audit, notices freshness, dependency pins) | **Never run.** Its logic is covered statically and with negative cases by `scripts/test_release_scripts.py` (42 tests, 45 with a package). Each of the two reviews found a reason it could never pass (a pin check that matched `resolver = "2"`; a test inventory that could not read cargo's coloured output); both were reproduced, fixed and tested ([review](review-2026-12-11.md)). **First run** (pull request #1, run 48910856665): the **Ubuntu job passed**, every step, under Xvfb. The **audit job failed**: `cargo install --locked cargo-deny@0.20.2 cargo-about@0.9.2` installed no `cargo-about` binary (it needs the `cli` feature; cargo only warns), so "Third-party notices are current" failed with "no such command: about". Reproduced in a scratch directory; fixed in `b08c291` (each tool installed on its own, `cargo-about` with `--features cli`, both run once in the install step), with a workflow test and a mutation entry; the two steps after it pass when run locally as the job runs them. The **Windows job** was cancelled by the push of the fix before it completed. |
 | `.github/workflows/release.yml` (dispatch with a bump and a dry-run switch, or a tag push; needs green CI on the exact commit; stamps the version in a disposable checkout; builds on both systems; tests the archive it uploads; one job with write permission) | **Never run, not even as a dry run.** The build path was replayed locally on Linux (above). The CI check, the Windows job and publishing exist only on GitHub. |
 
-To run them, the owner has to authorize a push of the branch (and, for the release, a dispatch with `dry_run: true`).
+The branch is pushed and open as pull request #1. The Release workflow needs a merge, a green CI run on `main` and a dispatch with `dry_run: true`.
 
 ## Validators
 

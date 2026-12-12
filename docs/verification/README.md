@@ -24,14 +24,14 @@ card. Rust 1.99.0.
 | `cargo xtask package` and `sha256sum -c SHA256SUMS` | PASS (Linux); PASS for a Windows gnu-build package | [hosts-and-validators.md](hosts-and-validators.md#packages) |
 | `cargo xtask abi-smoke --package …` (both formats loaded from the package, audio bit-identical to the engine) | PASS (Linux); PASS for the Windows gnu-build package, run on Windows | [logs/abi-smoke-linux.txt](logs/abi-smoke-linux.txt), [logs/package-abi-smoke-windows-gnu.txt](logs/package-abi-smoke-windows-gnu.txt) |
 | `python3 scripts/test_release_scripts.py --package` | PASS: 45 tests | [logs/gates-linux.txt](logs/gates-linux.txt) |
-| `python3 scripts/mutation_check.py` | PASS: **115 of 115 mutations killed**, each by a named test that passes without the mutation; tree restored | [mutation.md](mutation.md) |
+| `python3 scripts/mutation_check.py` | PASS: **116 of 116 mutations killed**, each by a named test that passes without the mutation; tree restored | [mutation.md](mutation.md) |
 | `cargo xtask bench --seconds 20 --target-minutes 10` | PARTIAL: p99 within the MB-11 target in every run, the slowest block not | [bench.md](bench.md), below |
 | `cargo xtask soak --minutes 30` | PASS: 270 583 blocks (2.5 hours of audio) of random admissible input at four sample rates; every sample finite and at or below 0.99, fault count 0, resident set growth 0 KiB | [logs/soak.txt](logs/soak.txt) |
 | `cargo xtask listen` | PASS as a tool: 42 files, manifest and hashes. **Listening itself NOT RUN** | [listening-manifest.md](listening-manifest.md) |
 | rawDAWg journey, Linux, CLAP and VST3, isolated | PASS: 35 machine-checked results; what it does not cover is listed | [rawdawg.md](rawdawg.md), [logs/rawdawg-journey.txt](logs/rawdawg-journey.txt) |
 | clap-validator, pluginval, Steinberg validator | NOT RUN: need approval to download and run | [hosts-and-validators.md](hosts-and-validators.md#validators) |
 | Other hosts; any host on Windows | NOT RUN | [hosts-and-validators.md](hosts-and-validators.md#hosts) |
-| CI workflow on GitHub (Ubuntu 22.04, Windows 2022 MSVC) | NOT RUN: nothing was pushed | [hosts-and-validators.md](hosts-and-validators.md#workflows) |
+| CI workflow on GitHub (Ubuntu 22.04, Windows 2022 MSVC) | PARTIAL: first run on pull request #1, Ubuntu job PASS; audit job FAIL on a tool install (fixed, see below); Windows job not yet completed | [hosts-and-validators.md](hosts-and-validators.md#workflows) |
 | Release workflow, dry run | NOT RUN on GitHub; its build path replayed locally on Linux: PASS | [logs/release-dry-run-local.txt](logs/release-dry-run-local.txt) |
 | Real audio device (xruns, latency) | NOT RUN: no sound card | |
 | Human listening | NOT RUN | [listening-manifest.md](listening-manifest.md), the checklist at its end |

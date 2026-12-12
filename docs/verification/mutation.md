@@ -1,6 +1,6 @@
 # Mutation checks
 
-Produced by `python3 scripts/mutation_check.py --out docs/verification/mutation.md` at commit `03f027f`.
+Produced by `python3 scripts/mutation_check.py --out docs/verification/mutation.md` at commit `b08c291`.
 Each row breaks one place in production code (the engine, an adapter, the editor, a tool, a release script or a
 workflow), runs the guarding test, and restores the file. KILLED means that test failed, as it must; the last
 column names the test that failed. Every guarding test passed on the unmutated tree first. A mutant that does
@@ -122,6 +122,7 @@ not build would be INVALID, never KILLED.
 | `editor-busy-meter-live` | an incomplete meter reading is shown as live data (MB-08) | `cargo test --locked -p mandelbrot-editor --test mb08_editor a_reopened_editor_shows_no_meter` | KILLED | a_reopened_editor_shows_no_meter_until_it_has_a_complete_reading |
 | `editor-refused-reports-hidden` | dropped gesture reports are counted but not shown (MB-08) | `cargo test --locked -p mandelbrot-editor --test mb08_editor diagnostics_from_the_engine` | KILLED | diagnostics_from_the_engine_are_shown_not_hidden |
 | `mutation-repair-overwrites` | repairing an interrupted mutation run overwrites newer work (AGENTS: preserve user work) | `python3 scripts/test_release_scripts.py MutationRepair` | KILLED | test_a_file_changed_since_is_left_alone_and_the_run_stops |
+| `ci-about-without-cli` | CI installs cargo-about without the feature that builds its command (MB-15) | `python3 scripts/test_release_scripts.py Workflows` | KILLED | test_ci_runs_the_full_gate_on_both_systems_without_a_hard_coded_version |
 | `ci-unit-tests-not-inventoried` | a package's unit tests can be filtered out unnoticed (MB-15) | `python3 scripts/test_release_scripts.py Inventory` | KILLED | test_unit_tests_are_test_targets_too |
 
-115 of 115 mutations killed. Working tree restored: `git diff` is empty for every mutated file.
+116 of 116 mutations killed. Working tree restored: `git diff` is empty for every mutated file.

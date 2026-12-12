@@ -1,7 +1,8 @@
 # Mandelbrot — progress and evidence log
 
-Branch: `impl/mandelbrot-v0.1`, local commits only. **Nothing has been pushed, tagged or released; `main` is
-untouched; no workflow has ever run.** Last updated 2026-12-11.
+Branch: `impl/mandelbrot-v0.1`, pushed with the owner's go-ahead and open as pull request #1 against `main`
+(https://github.com/rawdawg-audio/mandelbrot/pull/1). **Nothing has been merged, tagged or released; `main` is
+untouched; the Release workflow has never run.** Last updated 2026-12-12.
 
 Contract: [Mandelbrot-TDD.md](Mandelbrot-TDD.md) (unchanged). Plan: [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md).
 Decisions: [docs/adr/](docs/adr/). Evidence: [docs/verification/](docs/verification/README.md), per requirement in
@@ -39,7 +40,7 @@ that Windows 11 through WSL interop: not MSVC.
 | C. State, presets, tools, CLAP (MB-07, MB-09, MB-12) | DONE, except listening (owner) | `mb07_state` 6, `mb07_clap_editor_path` 12, `mb09_clap_abi` 15, `mb09_clap_gui` 1, listening manifest |
 | D. Editor, VST3 (MB-08, MB-10) | DONE | `mb08_editor` 17, `mb10_vst3_abi` 15, `mb10_vst3_gui` 1 |
 | E. Performance, mutation, hosts, validators, review (MB-11, MB-12, MB-14) | PARTIAL | bench, soak, mutation, rawDAWg journey, review: done. Validators, other hosts, listening, real device: open |
-| F. Packaging, CI, release, documents (MB-13, MB-15) | PARTIAL | packages, ABI smoke, release scripts and their tests, local replay of the release build: done. The workflows have never run |
+| F. Packaging, CI, release, documents (MB-13, MB-15) | PARTIAL | packages, ABI smoke, release scripts and their tests, local replay of the release build: done. CI on GitHub: the Ubuntu job passed in its first run, the audit job failed on a tool install (fixed), the Windows job has not completed yet. The Release workflow has never run |
 
 ## Last gate run (final code, 2026-12-11/12)
 
@@ -59,7 +60,7 @@ Exit status 0 for every line unless said otherwise. Logs in [docs/verification/l
 | `cargo xtask abi-smoke --package dist/mandelbrot-0.1.0-linux-x86_64 --expect-version 0.1.0` | passed: both formats bit-identical to the engine |
 | `cargo xtask package --target x86_64-pc-windows-gnu`, then `xtask.exe abi-smoke --package …` on Windows | passed |
 | `python3 scripts/test_release_scripts.py --package` | 45 tests OK |
-| `python3 scripts/mutation_check.py --out docs/verification/mutation.md` | 115 of 115 killed, each guarding test passing without its mutation first; tree restored |
+| `python3 scripts/mutation_check.py --out docs/verification/mutation.md` | 116 of 116 killed, each guarding test passing without its mutation first; tree restored |
 | `cargo xtask bench --seconds 20 --target-minutes 10 --out docs/verification/bench.md` | written; MB-11 target: p99 21.0 % (met), slowest block 128.1 % (not met; 1 block of 225 000) |
 | `cargo xtask soak --minutes 30 --log docs/verification/logs/soak.txt` | passed: 90 engine instances, 270 583 blocks, 2.5 hours of audio at four sample rates under random admissible input; every sample finite and at or below 0.99 (largest 0.9890), fault count 0, resident set growth 0 KiB |
 | `cargo xtask listen --out artifacts/listening --manifest docs/verification/listening-manifest.md` | 42 files; closest presets 4.8 dB apart |
@@ -79,7 +80,7 @@ Exit status 0 for every line unless said otherwise. Logs in [docs/verification/l
 | A second host per format; any host on Windows (MB-14) | NOT RUN | None installed. rawDAWg on Windows would use the owner's live settings (its settings folder cannot be redirected). |
 | In rawDAWg: live MIDI, recording, automation clips, bend and sustain from the host, hearing it (MB-14) | NOT RUN | No MIDI device, no sound card; no automation entry for a third-party parameter was found. Steps in `docs/verification/rawdawg.md`. |
 | MSVC build and tests on Windows (MB-09, MB-10, MB-13) | NOT RUN | Exists only as the CI workflow's Windows job. |
-| CI workflow on GitHub (MB-15) | NOT RUN | Nothing may be pushed without the owner asking. After a push of this branch (or a pull request), the run is the evidence. |
+| CI workflow on GitHub (MB-15) | PARTIAL | First run, on pull request #1 (run 48910856665): **Ubuntu job passed** (format, clippy, every test under Xvfb, inventory, release build, package, ABI smoke, checksums, release-script tests, benchmark). **Audit job failed**: `cargo install … cargo-about@0.9.2` installs no binary without the `cli` feature (fixed in `b08c291`; the steps after it pass when run locally as the job runs them). **Windows (MSVC) job** was still running when the fix was pushed, which cancels it; the next run is its first result. |
 | Release workflow dry run on GitHub (MB-15) | NOT RUN | Needs the above, a green CI run on a push to `main`, and the owner dispatching Release with `dry_run: true`. |
 | Editor on a Linux GPU driver | NOT RUN | Software rendering was used (WSL's GPU driver crashes in the driver). On a native Linux desktop: `MB_REQUIRE_DISPLAY=1 cargo test --workspace --locked --no-fail-fast`, without `LIBGL_ALWAYS_SOFTWARE`. |
 
@@ -128,7 +129,7 @@ Exit status 0 for every line unless said otherwise. Logs in [docs/verification/l
 ## Exact next action
 
 1. Owner: decide items 1 to 4 above.
-2. If pushing is authorized: push the branch, read the CI run, fix what it shows (the MSVC job and the Xvfb job have
-   never run), then dispatch Release with `dry_run: true`.
+2. Read the CI run of the fix on pull request #1: the audit job and the Windows (MSVC) job have no green run yet.
+   After merging and a green run on `main`, dispatch Release with `dry_run: true`.
 3. If validators are authorized: run them and add the logs to `docs/verification/logs/`.
 4. Owner: listen (the manifest's checklist), and run the benchmark and a host on a machine with a sound card.
