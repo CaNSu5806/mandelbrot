@@ -20,6 +20,7 @@ Steps (coordinates are pixels relative to the current origin window):
     origin:<title regex>         make that window the origin (default: rawDAWg's main window)
     movewin:<title regex>=<x>,<y> move a top-level window (root coordinates)
     click:<x>,<y>                left click          dclick:<x>,<y>   double click
+    open:<x>,<y>=<title regex>   left click until a window with that title exists (up to 3 times)
     rclick:<x>,<y>               right click
     drag:<x1>,<y1>,<x2>,<y2>     left drag
     grab:<title regex>=<file>    save that window's pixels as a PNG
@@ -220,20 +221,36 @@ def main():
                 break
             if op == "wait":
                 time.sleep(float(arg))
-            elif op in ("click", "dclick", "rclick"):
-                x, y = (int(v) for v in arg.split(","))
+            elif op in ("click", "dclick", "rclick", "open"):
+                # open:<x>,<y>=<title regex> clicks until a window with that title exists
+                # (at most three times): a click the host did not register is not a result.
+                where, _, wanted = arg.partition("=")
+                x, y = (int(v) for v in where.split(","))
                 which = 3 if op == "rclick" else 1
-                move(x, y)
-                time.sleep(0.3)  # the host must have drawn a frame with the pointer here before the press
-                expect_at(x, y, f"before {step}")
-                if not ours_under_pointer(step):
-                    continue
-                for _ in range(2 if op == "dclick" else 1):
-                    button(True, which)
-                    time.sleep(0.08)
-                    button(False, which)
-                    time.sleep(0.12)
-                expect_at(x, y, f"after {step}")
+                for attempt in range(3 if op == "open" else 1):
+                    move(x, y)
+                    time.sleep(0.3)  # the host must have drawn a frame with the pointer here before the press
+                    expect_at(x, y, f"before {step}")
+                    if not ours_under_pointer(step):
+                        break
+                    for _ in range(2 if op == "dclick" else 1):
+                        button(True, which)
+                        time.sleep(0.08)
+                        button(False, which)
+                        time.sleep(0.12)
+                    if op != "open":
+                        expect_at(x, y, f"after {step}")
+                        break
+                    # Not checked after this click: when the window it opens is mapped, the
+                    # compositor may move the pointer (WSLg puts it where the real mouse is).
+                    # Where the press landed was checked just before it.
+                    if find_window(wanted, 4.0):
+                        break
+                    print(f"open: {wanted!r} did not appear after click {attempt + 1}; clicking again")
+                else:
+                    if op == "open":
+                        print(f"open: no window matches {wanted!r} after 3 clicks")
+                        status = 1
             elif op == "drag":
                 x1, y1, x2, y2 = (int(v) for v in arg.split(","))
                 move(x1, y1)

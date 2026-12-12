@@ -1,79 +1,26 @@
-   Compiling mandelbrot-core v0.1.0 (<repo>/crates/core)
-   Compiling mandelbrot-editor v0.1.0 (<repo>/crates/editor)
-   Compiling mandelbrot-vst3 v0.1.0 (<repo>/crates/vst3)
-   Compiling mandelbrot-clap v0.1.0 (<repo>/crates/clap)
-   Compiling xtask v0.1.0 (<repo>/xtask)
-    Finished `test` profile [optimized + debuginfo] target(s) in 3.93s
-=== mb07_state
+   Compiling mandelbrot-core v0.1.0 (/home/leonardo/GitHub/mandelbrot/crates/core)
+   Compiling mandelbrot-editor v0.1.0 (/home/leonardo/GitHub/mandelbrot/crates/editor)
+   Compiling mandelbrot-vst3 v0.1.0 (/home/leonardo/GitHub/mandelbrot/crates/vst3)
+   Compiling mandelbrot-clap v0.1.0 (/home/leonardo/GitHub/mandelbrot/crates/clap)
+   Compiling xtask v0.1.0 (/home/leonardo/GitHub/mandelbrot/xtask)
+    Finished `test` profile [optimized + debuginfo] target(s) in 15.45s
+     Running tests/mb01_spectral_math.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb01_spectral_math-1db6536108cb4cf3.exe)
 
-running 6 tests
-test restoring_into_an_engine_sanitizes_like_automation_but_documents_never_clamp ... ok
-test a_value_too_small_to_mean_anything_is_stored_as_zero_everywhere ... ok
-test every_parameter_round_trips_exactly_at_awkward_values ... ok
-test a_rejected_document_leaves_a_running_engine_exactly_as_it_was ... ok
-test a_restore_replaces_the_patch_resets_the_performance_and_persists_none_of_it ... ok
-test every_factory_preset_sounds_identical_after_a_state_round_trip ... ok
+running 10 tests
+test tdd_example_1_left_spine ... ok
+test branch_and_depth_extremes ... ok
+test fractional_depth_fades_exactly_one_level ... ok
+test tdd_example_2_binary_branching ... ok
+test tdd_example_3_golden_family_is_inharmonic ... ok
+test coinciding_partials_are_one_line_with_their_coherent_sum ... ok
+test gain_is_conserved_and_everything_is_bounded_over_the_admitted_ranges ... ok
+test depth_zero_is_the_reference_sine ... ok
+test the_engine_plays_the_analytic_model ... ok
+test the_engine_matches_the_independent_reference_model ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.44s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
 
-=== mb_core
-
-running 51 tests
-test analysis::tests::rng_is_the_pinned_sequence ... ok
-test envelope::tests::release_from_any_stage_is_continuous_and_zero_amplitude_ends_at_once ... ok
-test envelope::tests::smoothing_snaps_to_the_target ... ok
-test envelope::tests::exact_endpoints_of_every_stage ... ok
-test envelope::tests::stage_lengths_round_and_never_reach_zero ... ok
-test analysis::tests::timeline_orders_events_stably ... ok
-test midi::tests::checked_constructors_reject_malformed_protocol_values ... ok
-test envelope::tests::decay_latches_its_target_and_sustain_follows_changes_smoothly ... ok
-test midi::tests::address_matching_honours_wildcards ... ok
-test midi::tests::midi1_controllers_and_bend ... ok
-test engine::tests::ceiling_is_linear_then_bounded_odd_monotonic_and_smooth ... ok
-test midi::tests::buffer_is_bounded_and_keeps_final_automation_on_overflow ... ok
-test engine::tests::tail_constants ... ok
-test midi::tests::midi1_notes_follow_the_velocity_zero_rule ... ok
-test osc::tests::out_of_domain_input_never_panics ... ok
-test midi::tests::unsupported_and_malformed_midi_is_ignored ... ok
-test params::tests::automation_clamps_finite_values_and_ignores_non_finite_ones ... ok
-test params::tests::stable_schema_snapshot ... ok
-test analysis::tests::fft_spectrum_finds_bin_centred_tones_at_their_amplitude ... ok
-test params::tests::mapping_is_monotonic_exact_at_the_ends_and_round_trips ... ok
-test engine::tests::prepare_accepts_the_documented_rates_and_blocks_only ... ok
-test rt::tests::edit_age_orders_generations_across_the_wrap ... ok
-test rt::tests::backlog_pumps_in_order_into_the_queue ... ok
-test midi::tests::sorting_is_stable_for_equal_offsets ... ok
-test presets::tests::the_patches_have_the_properties_their_names_promise ... ok
-test rt::tests::edit_events_cross_the_queue_exactly ... ok
-test rt::tests::backlog_is_bounded_coalesces_values_and_never_breaks_a_gesture ... ok
-test params::tests::text_formats_with_units_and_parses_back ... ok
-test rt::tests::queue_is_fifo_bounded_and_reports_full ... ok
-test osc::tests::position_is_floor_and_fraction ... ok
-test rt::tests::shared_params_and_meter ... ok
-test spectrum::tests::equal_power_pan_is_exact_at_the_centre_and_the_edges ... ok
-test spectrum::tests::depth_gate_matches_the_definition ... ok
-test spectrum::tests::heap_topology_is_the_documented_one ... ok
-test spectrum::tests::mask_is_one_tapers_and_reaches_zero ... ok
-test spectrum::tests::phase_offsets_and_pans_are_fixed_numbers ... ok
-test state::tests::default_document_bytes_are_pinned ... ok
-test state::tests::compact_and_reordered_documents_are_the_same_state ... ok
-test presets::tests::the_twelve_named_patches_exist_with_valid_fixed_data ... ok
-test analysis::tests::tone_measures_amplitude_and_phase_of_a_known_sine ... ok
-test state::tests::rejects_wrong_identity_type_and_version ... ok
-test state::tests::roundtrip_is_bit_exact_and_canonical ... ok
-test state::tests::size_limit_is_enforced_before_parsing ... ok
-test state::tests::preset_roundtrip_names_and_rejections ... ok
-test state::tests::rejects_malformed_truncated_and_duplicate_documents ... ok
-test osc::tests::table_matches_sin_within_its_documented_error ... ok
-test rt::tests::mailbox_delivers_whole_tagged_sets_once ... ok
-test state::tests::rejects_missing_unknown_and_out_of_range_values_without_clamping ... ok
-test osc::tests::wrap_unit_is_exactly_x_minus_floor ... ok
-test rt::tests::queue_survives_a_real_producer_and_consumer ... ok
-test rt::tests::a_meter_reading_never_mixes_two_blocks ... ok
-
-test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
-
-=== mb02_pitch_alias
+     Running tests/mb02_pitch_alias.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb02_pitch_alias-1b1a75da7305ea51.exe)
 
 running 7 tests
 test taper_band_levels_follow_the_raised_cosine ... ok
@@ -86,12 +33,12 @@ test every_midi_key_is_in_tune_and_nothing_folds ... ok
 
 test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
 
-=== mb03_motion_stereo
+     Running tests/mb03_motion_stereo.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb03_motion_stereo-ab707675be0cb359.exe)
 
 running 9 tests
 test a_depth_step_is_a_smooth_monotonic_fade_of_exactly_one_level ... ok
-test spread_automation_never_breaks_mono_compatibility_at_zero ... ok
 test depth_lfo_breathes_at_its_rate_and_amount ... ok
+test spread_automation_never_breaks_mono_compatibility_at_zero ... ok
 test automating_every_smoothed_control_never_resets_a_phase ... ok
 test ratio_lfo_glides_the_partials_and_leaves_the_root ... ok
 test spread_zero_is_exact_mono_and_spread_widens_symmetrically ... ok
@@ -99,28 +46,26 @@ test velocity_raises_level_and_depth_in_the_documented_direction ... ok
 test automation_sweeps_match_the_reference_model_sample_for_sample ... ok
 test block_boundaries_leave_no_trace ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
 
-=== mb06_realtime
+     Running tests/mb07_state.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb07_state-8278a2a62828dadf.exe)
 
-running 8 tests
-test the_guard_itself_sees_allocations_and_frees ... ok
-test queues_are_bounded ... ok
-test sixteen_coherent_voices_at_full_gain_meet_the_ceiling_not_full_scale ... ok
-test idle_output_is_exact_silence_and_the_timeline_keeps_running ... ok
-test a_weight_that_glides_to_nothing_never_becomes_a_subnormal_amplitude ... ok
-test nothing_decays_into_denormals ... ok
-test processing_never_allocates_or_frees_under_worst_case_load ... ok
-test adversarial_sequences_stay_finite_below_the_ceiling_with_no_faults ... ok
+running 6 tests
+test restoring_into_an_engine_sanitizes_like_automation_but_documents_never_clamp ... ok
+test a_value_too_small_to_mean_anything_is_stored_as_zero_everywhere ... ok
+test every_parameter_round_trips_exactly_at_awkward_values ... ok
+test a_restore_replaces_the_patch_resets_the_performance_and_persists_none_of_it ... ok
+test a_rejected_document_leaves_a_running_engine_exactly_as_it_was ... ok
+test every_factory_preset_sounds_identical_after_a_state_round_trip ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.38s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.34s
 
-=== mb05_timing
+     Running tests/mb05_timing.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb05_timing-119617f487ab595a.exe)
 
 running 9 tests
 test events_out_of_range_of_the_block_are_applied_at_its_edges ... ok
-test an_event_lands_exactly_on_its_sample_including_the_first_and_the_last ... ok
 test malformed_and_out_of_range_events_are_dropped_counted_or_clamped ... ok
+test an_event_lands_exactly_on_its_sample_including_the_first_and_the_last ... ok
 test a_zero_frame_block_applies_events_and_renders_nothing ... ok
 test an_overflowing_block_fails_closed_and_keeps_the_patch_consistent ... ok
 test ties_are_applied_in_buffer_order ... ok
@@ -128,42 +73,99 @@ test sample_rate_changes_between_activations_keep_pitch_and_time ... ok
 test a_block_may_carry_the_admitted_maximum_of_events ... ok
 test the_same_timeline_gives_the_same_samples_for_every_block_partition_and_rate ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.66s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 11.09s
 
-=== mb01_spectral_math
-
-running 10 tests
-test branch_and_depth_extremes ... ok
-test tdd_example_1_left_spine ... ok
-test fractional_depth_fades_exactly_one_level ... ok
-test tdd_example_2_binary_branching ... ok
-test coinciding_partials_are_one_line_with_their_coherent_sum ... ok
-test tdd_example_3_golden_family_is_inharmonic ... ok
-test gain_is_conserved_and_everything_is_bounded_over_the_admitted_ranges ... ok
-test depth_zero_is_the_reference_sine ... ok
-test the_engine_plays_the_analytic_model ... ok
-test the_engine_matches_the_independent_reference_model ... ok
-
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
-
-=== mb_editor
+     Running unittests src/lib.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb_editor-e79750c82bbf54be.exe)
 
 running 6 tests
 test port::tests::well_formed_accepts_whole_gestures_only ... ok
 test port::tests::loopback_records_and_can_refuse ... ok
-test library::tests::save_list_load_roundtrip_without_leftovers ... ok
 test library::tests::names_are_sanitized_and_empty_names_refused ... ok
+test library::tests::save_list_load_roundtrip_without_leftovers ... ok
 test library::tests::never_overwrites_without_confirmation ... ok
 test library::tests::invalid_and_oversized_files_are_refused ... ok
 
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
 
-=== mb04_notes
+     Running unittests src/lib.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb_core-cfd56914133f45e3.exe)
+
+running 52 tests
+test envelope::tests::smoothing_snaps_to_the_target ... ok
+test analysis::tests::rng_is_the_pinned_sequence ... ok
+test envelope::tests::stage_lengths_round_and_never_reach_zero ... ok
+test envelope::tests::decay_latches_its_target_and_sustain_follows_changes_smoothly ... ok
+test envelope::tests::release_from_any_stage_is_continuous_and_zero_amplitude_ends_at_once ... ok
+test envelope::tests::exact_endpoints_of_every_stage ... ok
+test midi::tests::midi1_controllers_and_bend ... ok
+test midi::tests::address_matching_honours_wildcards ... ok
+test midi::tests::checked_constructors_reject_malformed_protocol_values ... ok
+test analysis::tests::timeline_orders_events_stably ... ok
+test midi::tests::buffer_is_bounded_and_keeps_final_automation_on_overflow ... ok
+test engine::tests::tail_constants ... ok
+test midi::tests::midi1_notes_follow_the_velocity_zero_rule ... ok
+test midi::tests::unsupported_and_malformed_midi_is_ignored ... ok
+test osc::tests::out_of_domain_input_never_panics ... ok
+test params::tests::automation_clamps_finite_values_and_ignores_non_finite_ones ... ok
+test params::tests::automation_too_small_to_mean_anything_is_zero_in_both_forms ... ok
+test params::tests::stable_schema_snapshot ... ok
+test engine::tests::ceiling_is_linear_then_bounded_odd_monotonic_and_smooth ... ok
+test midi::tests::sorting_is_stable_for_equal_offsets ... ok
+test params::tests::mapping_is_monotonic_exact_at_the_ends_and_round_trips ... ok
+test presets::tests::the_patches_have_the_properties_their_names_promise ... ok
+test engine::tests::prepare_accepts_the_documented_rates_and_blocks_only ... ok
+test params::tests::text_formats_with_units_and_parses_back ... ok
+test analysis::tests::fft_spectrum_finds_bin_centred_tones_at_their_amplitude ... ok
+test osc::tests::position_is_floor_and_fraction ... ok
+test rt::tests::backlog_pumps_in_order_into_the_queue ... ok
+test rt::tests::backlog_is_bounded_coalesces_values_and_never_breaks_a_gesture ... ok
+test rt::tests::edit_age_orders_generations_across_the_wrap ... ok
+test rt::tests::edit_events_cross_the_queue_exactly ... ok
+test rt::tests::queue_is_fifo_bounded_and_reports_full ... ok
+test rt::tests::shared_params_and_meter ... ok
+test spectrum::tests::depth_gate_matches_the_definition ... ok
+test spectrum::tests::equal_power_pan_is_exact_at_the_centre_and_the_edges ... ok
+test spectrum::tests::heap_topology_is_the_documented_one ... ok
+test spectrum::tests::mask_is_one_tapers_and_reaches_zero ... ok
+test analysis::tests::tone_measures_amplitude_and_phase_of_a_known_sine ... ok
+test spectrum::tests::phase_offsets_and_pans_are_fixed_numbers ... ok
+test state::tests::compact_and_reordered_documents_are_the_same_state ... ok
+test state::tests::default_document_bytes_are_pinned ... ok
+test presets::tests::the_twelve_named_patches_exist_with_valid_fixed_data ... ok
+test state::tests::rejects_wrong_identity_type_and_version ... ok
+test state::tests::roundtrip_is_bit_exact_and_canonical ... ok
+test state::tests::size_limit_is_enforced_before_parsing ... ok
+test state::tests::preset_roundtrip_names_and_rejections ... ok
+test state::tests::rejects_malformed_truncated_and_duplicate_documents ... ok
+test state::tests::rejects_missing_unknown_and_out_of_range_values_without_clamping ... ok
+test osc::tests::table_matches_sin_within_its_documented_error ... ok
+test rt::tests::mailbox_delivers_whole_tagged_sets_once ... ok
+test osc::tests::wrap_unit_is_exactly_x_minus_floor ... ok
+test rt::tests::queue_survives_a_real_producer_and_consumer ... ok
+test rt::tests::a_meter_reading_never_mixes_two_blocks ... ok
+
+test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+     Running tests/mb06_realtime.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb06_realtime-74c2ba85580188ba.exe)
+
+running 9 tests
+test the_guard_itself_sees_allocations_and_frees ... ok
+test queues_are_bounded ... ok
+test a_fault_silences_ends_every_voice_at_its_sample_and_is_counted ... ok
+test sixteen_coherent_voices_at_full_gain_meet_the_ceiling_not_full_scale ... ok
+test idle_output_is_exact_silence_and_the_timeline_keeps_running ... ok
+test nothing_decays_into_denormals ... ok
+test a_weight_that_glides_to_nothing_never_becomes_a_subnormal_amplitude ... ok
+test processing_never_allocates_or_frees_under_worst_case_load ... ok
+test adversarial_sequences_stay_finite_below_the_ceiling_with_no_faults ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.83s
+
+     Running tests/mb04_notes.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb04_notes-13015b319ed2a113.exe)
 
 running 16 tests
-test the_order_counter_wraps_without_losing_order ... ok
 test an_off_with_an_id_falls_back_to_id_less_notes_only ... ok
 test wildcard_offs_and_chokes_apply_to_everything_they_match ... ok
+test the_order_counter_wraps_without_losing_order ... ok
 test notes_without_ids_on_one_key_release_first_in_first_out ... ok
 test identical_notes_are_told_apart_by_note_id ... ok
 test a_stale_note_off_never_releases_the_note_that_replaced_it ... ok
@@ -171,16 +173,16 @@ test two_instances_share_nothing ... ok
 test the_sustain_pedal_defers_releases_on_its_own_channel_only ... ok
 test notes_released_by_a_host_stop_or_reset_do_not_hang ... ok
 test channel_mode_messages_do_what_midi_says ... ok
+test ledger_saturation_is_an_explicit_panic_not_a_misrouted_note ... ok
 test sixteen_notes_take_sixteen_voices_and_each_off_releases_its_own ... ok
 test stealing_is_declicked_and_a_slot_stolen_twice_keeps_one_bounded_tail ... ok
-test ledger_saturation_is_an_explicit_panic_not_a_misrouted_note ... ok
 test the_seventeenth_note_steals_by_the_documented_priority ... ok
 test reset_clears_everything_at_once_and_leaves_the_patch ... ok
 test everything_is_exactly_silent_after_the_longest_release_plus_the_fade ... ok
 
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.38s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
 
-=== mandelbrot_vst3
+     Running unittests src/lib.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mandelbrot_vst3-92359c08c679fa66.exe)
 
 running 2 tests
 test util::tests::try_cell_never_gives_two_guards ... ok
@@ -188,35 +190,13 @@ test util::tests::strings_are_bounded_and_terminated ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-=== mandelbrot_clap
+     Running unittests src/lib.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mandelbrot_clap-099d1d2edfe910be.exe)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-=== mb08_editor
-
-running 16 tests
-test diagnostics_from_the_engine_are_shown_not_hidden ... ok
-test host_automation_and_restores_show_up_and_are_never_echoed ... ok
-test one_screen_shows_every_primary_control_and_advanced_is_a_disclosure ... ok
-test ratio_quick_picks_set_exact_values ... ok
-test the_pictures_are_the_spectrum_math_of_the_real_parameter_values ... ok
-test dragging_a_slider_is_exactly_one_gesture ... ok
-test closing_in_the_middle_of_a_drag_ends_the_gesture ... ok
-test clicks_keys_and_double_clicks_are_complete_edits ... ok
-test moving_a_control_moves_the_pictures ... ok
-test a_steady_level_is_shown_as_itself_and_the_ceiling_indicator_follows_the_knee ... ok
-test a_full_edit_queue_is_visible_and_breaks_nothing ... ok
-test choosing_presets_reports_exactly_the_changed_parameters ... ok
-test a_restore_during_a_drag_ends_the_gesture_and_wins ... ok
-test presets_save_load_and_never_overwrite_silently ... ok
-test the_minimum_size_and_high_dpi_keep_every_control_reachable ... ok
-test meters_and_the_live_view_show_real_engine_telemetry_or_say_there_is_none ... ok
-
-test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.43s
-
-=== mb09_clap_gui
+     Running tests/mb09_clap_gui.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb09_clap_gui-5b1c78b874a6223c.exe)
 
 running 1 test
 [CLAP_PLUGIN_ERROR] no editor window
@@ -228,59 +208,77 @@ running 1 test
 [CLAP_PLUGIN_ERROR] size outside the supported range
 test editor_embeds_resizes_and_tears_down_in_a_native_parent ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.71s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.66s
 
-=== mb07_clap_editor_path
-
-running 9 tests
-test a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_survive_it ... ok
-test many_restores_and_edits_interleaved_always_end_on_the_newest_writer ... ok
-test an_edit_queued_before_a_restore_cannot_override_it ... ok
-test an_edit_made_after_a_restore_waits_for_the_restore_to_arrive ... ok
-test a_value_the_full_backlog_refuses_is_not_published_either ... ok
-test an_editor_gesture_reaches_the_engine_and_the_host_exactly_once ... ok
-test a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order ... ok
-test a_flood_of_edits_is_bounded_visible_and_never_breaks_a_gesture ... ok
-test editor_threads_and_restores_running_concurrently_stay_consistent ... ok
-
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
-
-=== mb10_vst3_gui
+     Running tests/mb10_vst3_gui.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb10_vst3_gui-13db6485685c4ba2.exe)
 
 running 1 test
 test view_embeds_resizes_and_tears_down_in_a_native_parent ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.65s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.62s
 
-=== mb10_vst3_abi
+     Running tests/mb08_editor.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb08_editor-fb3dd4b80f438bc2.exe)
 
-running 14 tests
-test editor_edits_reach_the_host_as_gestures_and_a_restore_supersedes_queued_ones ... ok
-test process_does_not_allocate_or_free_under_worst_case_load ... ok
-test buses_are_an_event_input_and_a_stereo_output_and_nothing_else ... ok
-test midi_mapping_assigns_bend_pedal_and_channel_modes_on_every_channel ... ok
-test factory_exports_two_classes_with_the_stable_instrument_identity ... ok
-test parameters_are_the_schema_plus_hidden_midi_controllers ... ok
-test a_state_set_while_playing_replaces_the_patch_at_the_next_block ... ok
-test malformed_events_and_overflowing_blocks_fail_closed ... ok
-test lifecycle_tail_latency_and_sample_rate_changes ... ok
-test state_is_the_core_document_in_both_streams_and_rejections_change_nothing ... ok
-test the_tie_order_between_queues_and_the_event_list_is_the_documented_one ... ok
-test instances_are_independent_and_release_cleanly ... ok
-test the_allocation_guard_observes_the_statically_linked_adapter ... ok
-test notes_automation_and_mapped_controllers_match_the_engine_for_any_block_size ... ok
+running 17 tests
+test host_automation_and_restores_show_up_and_are_never_echoed ... ok
+test one_screen_shows_every_primary_control_and_advanced_is_a_disclosure ... ok
+test ratio_quick_picks_set_exact_values ... ok
+test a_reopened_editor_shows_no_meter_until_it_has_a_complete_reading ... ok
+test diagnostics_from_the_engine_are_shown_not_hidden ... ok
+test dragging_a_slider_is_exactly_one_gesture ... ok
+test closing_in_the_middle_of_a_drag_ends_the_gesture ... ok
+test clicks_keys_and_double_clicks_are_complete_edits ... ok
+test moving_a_control_moves_the_pictures ... ok
+test the_pictures_are_the_spectrum_math_of_the_real_parameter_values ... ok
+test a_steady_level_is_shown_as_itself_and_the_ceiling_indicator_follows_the_knee ... ok
+test a_restore_during_a_drag_ends_the_gesture_and_wins ... ok
+test choosing_presets_reports_exactly_the_changed_parameters ... ok
+test a_full_edit_queue_is_visible_and_breaks_nothing ... ok
+test presets_save_load_and_never_overwrite_silently ... ok
+test the_minimum_size_and_high_dpi_keep_every_control_reachable ... ok
+test meters_and_the_live_view_show_real_engine_telemetry_or_say_there_is_none ... ok
 
-test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
 
-=== mb09_clap_abi
+     Running unittests src/main.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/xtask-6b0d3db7641b77c7.exe)
+
+running 6 tests
+test package::tests::names_and_layouts_are_the_documented_ones ... ok
+test package::tests::install_goes_only_where_told_verifies_first_and_never_overwrites_silently ... ok
+test package::tests::verification_fails_closed_on_any_deviation ... ok
+test package::tests::install_replaces_a_link_to_a_folder_without_touching_the_folder ... ok
+test listen::tests::every_factory_preset_renders_finite_bounded_and_distinct ... ok
+test listen::tests::every_scenario_builds_renders_and_is_deterministic ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.05s
+
+     Running tests/mb07_clap_editor_path.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb07_clap_editor_path-dfb9b29bf1772055.exe)
+
+running 12 tests
+test a_value_the_audio_thread_published_after_a_restore_was_posted_does_not_survive_it ... ok
+test a_value_the_full_backlog_refuses_is_not_published_either ... ok
+test a_host_that_refuses_for_a_while_still_gets_every_gesture ... ok
+test many_restores_and_edits_interleaved_always_end_on_the_newest_writer ... ok
+test an_editor_gesture_reaches_the_engine_and_the_host_exactly_once ... ok
+test an_edit_queued_before_a_restore_cannot_override_it ... ok
+test a_restore_the_audio_thread_never_took_survives_deactivation ... ok
+test a_host_that_keeps_refusing_reports_does_not_hold_back_the_edits ... ok
+test an_edit_made_after_a_restore_waits_for_the_restore_to_arrive ... ok
+test a_full_host_output_queue_delays_events_but_loses_none_and_keeps_their_order ... ok
+test a_flood_of_edits_is_bounded_visible_and_never_breaks_a_gesture ... ok
+test editor_threads_and_restores_running_concurrently_stay_consistent ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.56s
+
+     Running tests/mb09_clap_abi.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb09_clap_abi-3041fb56bd961489.exe)
 
 running 15 tests
 test process_does_not_allocate_or_free_under_worst_case_load ... ok
 test entry_factory_and_descriptor_have_the_stable_instrument_identity ... ok
 test reset_silences_everything_and_the_tail_follows_held_notes ... ok
 test flush_applies_parameters_while_inactive ... ok
-test malformed_events_and_overflowing_blocks_fail_closed ... [CLAP_PLUGIN_ERROR] ok
-unsupported sample rate 8000 Hz (supported: 32000 to 192000)
+test malformed_events_and_overflowing_blocks_fail_closed ... ok
+[CLAP_PLUGIN_ERROR] unsupported sample rate 8000 Hz (supported: 32000 to 192000)
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
@@ -297,46 +295,57 @@ unsupported sample rate 8000 Hz (supported: 32000 to 192000)
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
+[CLAP_PLUGIN_ERROR] unsupported sample rate 384000 Hz (supported: 32000 to 192000)
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
 [CLAP_PLUGIN_ERROR] an error occurred when formatting an argument
 test ports_are_no_audio_in_one_note_in_stereo_out_and_parameters_match_the_schema ... ok
-[CLAP_PLUGIN_ERROR] unsupported sample rate 384000 Hz (supported: 32000 to 192000)
 [CLAP_PLUGIN_ERROR] unsupported sample rate 0 Hz (supported: 32000 to 192000)
 [CLAP_PLUGIN_ERROR] unsupported maximum block size 16384 (supported: 1 to 8192)
-test a_state_loaded_while_playing_replaces_the_patch_and_ends_the_notes ... [CLAP_PLUGIN_ERROR] ok
-not a valid document: EOF while parsing a value at line 1 column 0
+test unsupported_configurations_are_refused_cleanly ... ok
+[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 1 column 0
 [CLAP_PLUGIN_ERROR] not a valid document: expected ident at line 1 column 2
 [CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing a value at line 13 column 16
 [CLAP_PLUGIN_ERROR] document is 65537 bytes; the limit is 65536
 [CLAP_PLUGIN_ERROR] unsupported document version (this build reads version 1)
 [CLAP_PLUGIN_ERROR] not a Mandelbrot document of the expected type
 [CLAP_PLUGIN_ERROR] document belongs to a different plugin
-test instances_are_independent ... [CLAP_PLUGIN_ERROR] ok
-`params.ratioo` is not part of version 1
+[CLAP_PLUGIN_ERROR] `params.ratioo` is not part of version 1
 [CLAP_PLUGIN_ERROR] `params.extra` is not part of version 1
 [CLAP_PLUGIN_ERROR] not a valid document: duplicate key `depth` at line 7 column 11
 [CLAP_PLUGIN_ERROR] not a valid document: expected `,` or `}` at line 13 column 17
 [CLAP_PLUGIN_ERROR] not a valid document: number out of range at line 16 column 20
 [CLAP_PLUGIN_ERROR] `params.depth` has the wrong type or is out of range
 test state_is_the_core_document_round_trips_and_rejects_bad_input_untouched ... ok
-test unsupported_configurations_are_refused_cleanly ... ok
-test events_at_the_edges_of_a_block_and_ties_keep_their_order ... ok
+test instances_are_independent ... ok
+test a_state_loaded_while_playing_replaces_the_patch_and_ends_the_notes ... ok
 test the_midi_dialect_plays_the_same_notes_with_midi_semantics ... ok
+test events_at_the_edges_of_a_block_and_ties_keep_their_order ... ok
 test single_sample_blocks_match_the_engine_too ... ok
 test the_allocation_guard_observes_the_statically_linked_adapter ... ok
 test notes_automation_and_controllers_match_the_engine_for_any_block_size ... ok
 
 test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
 
-=== xtask
+     Running tests/mb10_vst3_abi.rs (/home/leonardo/GitHub/mandelbrot/target/x86_64-pc-windows-gnu/debug/deps/mb10_vst3_abi-210ce3203624c79d.exe)
 
-running 5 tests
-test package::tests::names_and_layouts_are_the_documented_ones ... ok
-test package::tests::install_goes_only_where_told_verifies_first_and_never_overwrites_silently ... ok
-test package::tests::verification_fails_closed_on_any_deviation ... ok
-test listen::tests::every_factory_preset_renders_finite_bounded_and_distinct ... ok
-test listen::tests::every_scenario_builds_renders_and_is_deterministic ... ok
+running 15 tests
+test editor_edits_reach_the_host_as_gestures_and_a_restore_supersedes_queued_ones ... ok
+test process_does_not_allocate_or_free_under_worst_case_load ... ok
+test factory_exports_two_classes_with_the_stable_instrument_identity ... ok
+test midi_mapping_assigns_bend_pedal_and_channel_modes_on_every_channel ... ok
+test buses_are_an_event_input_and_a_stereo_output_and_nothing_else ... ok
+test parameters_are_the_schema_plus_hidden_midi_controllers ... ok
+test a_normalized_value_too_small_to_mean_anything_is_stored_as_zero ... ok
+test a_state_set_while_playing_replaces_the_patch_at_the_next_block ... ok
+test malformed_events_and_overflowing_blocks_fail_closed ... ok
+test state_is_the_core_document_in_both_streams_and_rejections_change_nothing ... ok
+test lifecycle_tail_latency_and_sample_rate_changes ... ok
+test the_tie_order_between_queues_and_the_event_list_is_the_documented_one ... ok
+test instances_are_independent_and_release_cleanly ... ok
+test the_allocation_guard_observes_the_statically_linked_adapter ... ok
+test notes_automation_and_mapped_controllers_match_the_engine_for_any_block_size ... ok
 
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.36s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.82s
 
 18 Windows test executables run, 0 failed
+all 17 test targets ran and passed (193 tests in them)

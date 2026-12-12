@@ -1,4 +1,4 @@
-    Finished `release` profile [optimized] target(s) in 0.11s
+    Finished `release` profile [optimized] target(s) in 0.09s
      Running `target/release/xtask abi-smoke --package dist/mandelbrot-0.1.0-linux-x86_64 --expect-version 0.1.0`
 PACKAGE dist/mandelbrot-0.1.0-linux-x86_64
   ok  exactly the payload, every checksum matches, named for version 0.1.0

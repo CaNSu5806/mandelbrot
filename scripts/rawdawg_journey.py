@@ -69,6 +69,9 @@ def check(what, ok, detail=""):
 
 
 def read_png(path):
+    if not os.path.exists(path):
+        # The step that should have taken it failed (and was reported): compare against nothing.
+        return []
     data = open(path, "rb").read()
     pos, idat, width, height = 8, b"", 0, 0
     while pos < len(data):
@@ -87,6 +90,8 @@ def read_png(path):
 def meter_pixels(path, box):
     """Counts the green pixels of a level meter inside `box` (x0, x1, y0, y1)."""
     rows = read_png(path)
+    if not rows:
+        return -1
     x0, x1, y0, y1 = box
     count = 0
     for y in range(y0, y1):
@@ -100,8 +105,19 @@ def meter_pixels(path, box):
 
 def region(path, box):
     rows = read_png(path)
+    if not rows:
+        return None
     x0, x1, y0, y1 = box
     return b"".join(rows[y][3 * x0 : 3 * x1] for y in range(y0, y1))
+
+
+def both_exist(a, b):
+    return os.path.exists(a) and os.path.exists(b)
+
+
+def same_tree(a, b):
+    """The editor's tree view is pixel-identical in two screenshots (both must exist)."""
+    return both_exist(a, b) and region(a, EDITOR_TREE) == region(b, EDITOR_TREE)
 
 
 def main():
@@ -122,6 +138,10 @@ def main():
     home = os.path.join(scratch, "home")
     for d in (home, os.path.join(scratch, "projects"), out):
         os.makedirs(d, exist_ok=True)
+    # Screenshots of an earlier run must not stand in for a step that fails now.
+    for old in os.listdir(out):
+        if old.startswith("rawdawg-") and old.endswith(".png"):
+            os.remove(os.path.join(out, old))
     env = dict(os.environ, HOME=home, XDG_CONFIG_HOME=f"{home}/.config", XDG_DATA_HOME=f"{home}/.local/share")
     catalog = os.path.join(scratch, "catalog.json")
 
@@ -220,7 +240,7 @@ def main():
         print(f"\n== 3. {fmt}: open with saved state, open the editor, edit in the editor, play, save")
         live = project(f"live-{fmt}", fmt)
         drive(
-            live, "advanced", "wait:4", f"grab:{MAIN}={shot(fmt + '-1-host-opened')}", f"click:{OPEN_PLUGIN}", "wait:3",
+            live, "advanced", "wait:4", f"grab:{MAIN}={shot(fmt + '-1-host-opened')}", f"open:{OPEN_PLUGIN}={EDITOR_WINDOW}", "wait:1",
             f"movewin:{EDITOR_WINDOW}=900,480", f"origin:{EDITOR_CHILD}", f"grab:{EDITOR_CHILD}={shot(fmt + '-2-editor-opened')}",
             f"drag:{EDITOR_DEPTH_DRAG}", "wait:0.8", f"grab:{EDITOR_CHILD}={shot(fmt + '-3-editor-edited')}", f"origin:{MAIN}",
             f"click:{PLAY}", "wait:2.4", f"grab:{EDITOR_CHILD}={shot(fmt + '-4-editor-playing')}", f"grab:{MAIN}={shot(fmt + '-5-host-playing')}",
@@ -231,7 +251,7 @@ def main():
         check("master meter shows level while the pattern plays Mandelbrot", playing > 300, f"{playing} lit pixels")
         check(
             "the editor's tree view changed with the Depth drag",
-            region(shot(fmt + "-2-editor-opened"), EDITOR_TREE) != region(shot(fmt + "-3-editor-edited"), EDITOR_TREE),
+            not same_tree(shot(fmt + "-2-editor-opened"), shot(fmt + "-3-editor-edited")) and both_exist(shot(fmt + "-2-editor-opened"), shot(fmt + "-3-editor-edited")),
         )
         revision, depths = saved_depths(live)
         check("the project was saved by the host", revision >= 1, f"revision {revision}")
@@ -240,18 +260,18 @@ def main():
 
         print(f"\n== 4. {fmt}: reopen, check the editor, edit in the host's parameter list, save")
         drive(
-            live, "advanced", "wait:4", f"click:{OPEN_PLUGIN}", "wait:3", f"movewin:{EDITOR_WINDOW}=900,480",
+            live, "advanced", "wait:4", f"open:{OPEN_PLUGIN}={EDITOR_WINDOW}", "wait:1", f"movewin:{EDITOR_WINDOW}=900,480",
             f"grab:{EDITOR_CHILD}={shot(fmt + '-6-editor-reopened')}", f"drag:{HOST_DEPTH_DRAG}", "wait:1",
             f"grab:{EDITOR_CHILD}={shot(fmt + '-7-editor-after-host-edit')}", f"grab:{MAIN}={shot(fmt + '-8-host-after-host-edit')}",
             f"click:{FILE_MENU}", "wait:1", f"click:{FILE_SAVE}", "wait:2", f"grab:{MAIN}={shot(fmt + '-9-host-saved')}", "kill",
         )  # fmt: skip
         check(
             "after reopening, the editor's tree view is the one saved (not the default, not the original state)",
-            region(shot(fmt + "-6-editor-reopened"), EDITOR_TREE) == region(shot(fmt + "-3-editor-edited"), EDITOR_TREE),
+            same_tree(shot(fmt + "-6-editor-reopened"), shot(fmt + "-3-editor-edited")),
         )
         check(
             "the editor's tree view follows the host's parameter change",
-            region(shot(fmt + "-7-editor-after-host-edit"), EDITOR_TREE) != region(shot(fmt + "-6-editor-reopened"), EDITOR_TREE),
+            not same_tree(shot(fmt + "-7-editor-after-host-edit"), shot(fmt + "-6-editor-reopened")) and both_exist(shot(fmt + "-7-editor-after-host-edit"), shot(fmt + "-6-editor-reopened")),
         )
         revision, depths = saved_depths(live)
         check("the saved plugin state holds the host's edit", revision >= 2 and all(4.0 < d <= 5.0 for d in depths.values()), f"revision {revision}, depth {depths}")

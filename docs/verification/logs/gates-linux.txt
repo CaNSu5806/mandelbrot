@@ -1,27 +1,25 @@
-commit 77a03a2920df58946c875d3cde87aeb2468460ed, 2026-12-11T22:57Z, WSL2 Ubuntu 22.04, X11 through WSLg, software OpenGL
+commit 2f394301e8a0bc6728000e650484e29dac624d02, 2026-12-12T00:26Z, WSL2 Ubuntu 22.04, X11 through WSLg, software OpenGL
 
 $ cargo fmt --all -- --check
 exit 0
 
 $ cargo clippy --workspace --all-targets --locked -- -D warnings
-    Checking mandelbrot-vst3 v0.1.0 (<repo>/crates/vst3)
-    Finished `dev` profile [optimized + debuginfo] target(s) in 0.17s
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.12s
 exit 0
 
 $ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
-    Checking mandelbrot-vst3 v0.1.0 (<repo>/crates/vst3)
-    Finished `dev` profile [optimized + debuginfo] target(s) in 0.15s
+    Finished `dev` profile [optimized + debuginfo] target(s) in 0.09s
 exit 0
 
 $ MB_REQUIRE_DISPLAY=1 LIBGL_ALWAYS_SOFTWARE=1 cargo test --workspace --locked --no-fail-fast   (full output: cargo-test-linux.txt)
-186 passed, 0 failed
-exit 0
+193 passed, 0 failed
 $ python3 scripts/check_test_inventory.py docs/verification/logs/cargo-test-linux.txt
-all 17 test targets ran and passed (186 tests in them)
+all 17 test targets ran and passed (193 tests in them)
 
 $ cargo build --workspace --release --locked
-   Compiling mandelbrot-clap v0.1.0 (<repo>/crates/clap)
-    Finished `release` profile [optimized] target(s) in 0.84s
+   Compiling mandelbrot-clap v0.1.0 (/home/leonardo/GitHub/mandelbrot/crates/clap)
+   Compiling xtask v0.1.0 (/home/leonardo/GitHub/mandelbrot/xtask)
+    Finished `release` profile [optimized] target(s) in 13.98s
 exit 0
 
 $ cargo deny check licenses sources
@@ -31,8 +29,8 @@ licenses ok, sources ok
 exit 0
 
 $ cargo xtask package
-9acca458a833c9ccc7d1366f69252ca3923f6bbe8cb8e9687a93cd6081e2c231  Mandelbrot.clap
-95e15612159ddfc4a45d82876f7fcefef35dcde7a0568c00ee1d9faa22e0c261  Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so
+336e845fa8778e9616689f28c236078656d3e6f30e93b7ae3b796fbef30d4a46  Mandelbrot.clap
+93ee7629459f01eb919a630cf6dfc38fb994bc88bd42a2fb38a7f8368cfef2de  Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so
 63cc67a65d453175cf1fcf886f39d328b87bd7680d8fa54702ae5ad3497d92af  THIRD-PARTY-NOTICES.md
 exit 0
 
@@ -48,7 +46,7 @@ ABI smoke test passed
 exit 0
 
 $ python3 scripts/test_release_scripts.py --package
-Ran 40 tests in 2.452s
+Ran 45 tests in 2.337s
 
 OK
 exit 0
