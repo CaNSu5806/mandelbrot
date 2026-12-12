@@ -1,0 +1,32 @@
+commit 03f027f
+   Compiling mandelbrot-clap v0.1.0 (<repo>/crates/clap)
+    Finished `release` profile [optimized] target(s) in 3.59s
+packaged <repo>/dist/mandelbrot-0.1.0-windows-x86_64
+4005b208c05621fb46f4627a49cd14f4612114e9ab4561f2f47f717c8a28fe0e  INSTALL.txt
+8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE
+d83cd08a06e44c20d3baae0a2383380406f84fb31e9a384f246de924aa2ce11c  Mandelbrot.clap
+2c14a4be8eafdec2520da26faba68288d71a5800526b817f489d0703330bc4c9  Mandelbrot.vst3/Contents/x86_64-win/Mandelbrot.vst3
+63cc67a65d453175cf1fcf886f39d328b87bd7680d8fa54702ae5ad3497d92af  THIRD-PARTY-NOTICES.md
+package exit 0
+    Finished `release` profile [optimized] target(s) in 8.85s
+PACKAGE dist/mandelbrot-0.1.0-windows-x86_64
+  ok  exactly the payload, every checksum matches, named for version 0.1.0
+CLAP  dist/mandelbrot-0.1.0-windows-x86_64\Mandelbrot.clap
+  ok  clap_entry exported and initialised
+  ok  one plugin, id com.leo-aa88.mandelbrot, version 0.1.0, features ["instrument", "synthesizer", "stereo"]
+  ok  no audio input, one note input (CLAP + MIDI), one stereo output, 18 schema parameters
+  ok  notes, automation, pedal, bend and release: 24000 frames, peak 0.0442, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+  ok  after the performance: the saved state is the canonical core document with the expected patch
+[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing an object at line 1 column 28
+  ok  after a rejected load: the saved state is the canonical core document with the expected patch
+  ok  a note after reloading another state: 12000 frames, peak 0.0336, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+VST3  dist/mandelbrot-0.1.0-windows-x86_64\Mandelbrot.vst3\Contents\x86_64-win\Mandelbrot.vst3
+  ok  InitDll / ExitDll exported
+  ok  GetPluginFactory: 2 classes with the recorded class IDs, version 0.1.0, sub-categories Instrument|Synth
+  ok  no audio input, one event input, one stereo output, 18 parameters + 80 hidden MIDI controllers, IMidiMapping
+  ok  notes, automation, mapped pedal and bend, release: 24000 frames, peak 0.0442, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+  ok  after the performance: the saved state is the canonical core document with the expected patch
+  ok  after a rejected load: the saved state is the canonical core document with the expected patch
+  ok  a note after reloading another state: 12000 frames, peak 0.0336, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+ABI smoke test passed
+abi-smoke (xtask.exe run on Windows) exit 0

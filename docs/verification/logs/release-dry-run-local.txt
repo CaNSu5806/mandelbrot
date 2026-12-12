@@ -1,0 +1,78 @@
+Local replay of the Release workflow's dispatch path with dry_run=true, in a disposable clone.
+clone of ff2ad377e365dc1bd2510510cf3ef8facbac3571 (branch impl/mandelbrot-v0.1), clean: 0 changed files
+
+$ EVENT_NAME=workflow_dispatch INPUT_BUMP=patch INPUT_DRY_RUN=true SHA=<HEAD> bash scripts/release/resolve_version.sh
+Base 0.1.0, bump patch -> 0.1.1; building ff2ad377e365dc1bd2510510cf3ef8facbac3571 (dry run: true).
+exit 0
+tag=v0.1.1
+version=0.1.1
+ref=ff2ad377e365dc1bd2510510cf3ef8facbac3571
+sha=ff2ad377e365dc1bd2510510cf3ef8facbac3571
+prerelease=false
+dry_run=true
+
+(the CI check for the commit, scripts/release/check_ci.py, needs GitHub's run list: not replayed here)
+
+$ bash scripts/release/stamp_version.sh 0.1.1
+note: pass `--verbose` to see 3 unchanged dependencies behind latest
+Cargo.lock: only the workspace crates' versions changed (now 0.1.1).
+Stamped version 0.1.1.
+exit 0
+
+$ git status --short   (the disposable checkout after stamping)
+ M Cargo.lock
+ M Cargo.toml
+
+$ cargo xtask package
+    Finished `release` profile [optimized] target(s) in 2.33s
+packaged <clone>/dist/mandelbrot-0.1.1-linux-x86_64
+4005b208c05621fb46f4627a49cd14f4612114e9ab4561f2f47f717c8a28fe0e  INSTALL.txt
+8486a10c4393cee1c25392769ddd3b2d6c242d6ec7928e1414efff7dfb2f07ef  LICENSE
+38d28ed8e44aa5da53c2c0faa64fadd8acb29b07a15c40c6fac28897ef1a4f9a  Mandelbrot.clap
+8ea6c36e185f0f5630e75f2718fbc377d1abdf27d01e47667dfda18b1661778f  Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so
+c4c887eae5f04cb5f11a3de216ef98590bf6eb7a5930db58c1cfa185a24c806b  THIRD-PARTY-NOTICES.md
+exit 0
+
+$ bash scripts/release/archive.sh 0.1.1 linux
+     Running `target/release/xtask abi-smoke --package target/release-smoke/mandelbrot-0.1.1-linux-x86_64 --expect-version 0.1.1`
+PACKAGE target/release-smoke/mandelbrot-0.1.1-linux-x86_64
+  ok  exactly the payload, every checksum matches, named for version 0.1.1
+CLAP  target/release-smoke/mandelbrot-0.1.1-linux-x86_64/Mandelbrot.clap
+  ok  clap_entry exported and initialised
+  ok  one plugin, id com.leo-aa88.mandelbrot, version 0.1.1, features ["instrument", "synthesizer", "stereo"]
+  ok  no audio input, one note input (CLAP + MIDI), one stereo output, 18 schema parameters
+  ok  notes, automation, pedal, bend and release: 24000 frames, peak 0.0442, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+  ok  after the performance: the saved state is the canonical core document with the expected patch
+[CLAP_PLUGIN_ERROR] not a valid document: EOF while parsing an object at line 1 column 28
+  ok  after a rejected load: the saved state is the canonical core document with the expected patch
+  ok  a note after reloading another state: 12000 frames, peak 0.0336, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+VST3  target/release-smoke/mandelbrot-0.1.1-linux-x86_64/Mandelbrot.vst3/Contents/x86_64-linux/Mandelbrot.so
+  ok  ModuleEntry / ModuleExit exported
+  ok  GetPluginFactory: 2 classes with the recorded class IDs, version 0.1.1, sub-categories Instrument|Synth
+  ok  no audio input, one event input, one stereo output, 18 parameters + 80 hidden MIDI controllers, IMidiMapping
+  ok  notes, automation, mapped pedal and bend, release: 24000 frames, peak 0.0442, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+  ok  after the performance: the saved state is the canonical core document with the expected patch
+  ok  after a rejected load: the saved state is the canonical core document with the expected patch
+  ok  a note after reloading another state: 12000 frames, peak 0.0336, difference to the engine: peak 0e0, RMS 0e0 (bit-identical)
+ABI smoke test passed
+Archive target/release-archives/mandelbrot-0.1.1-linux-x86_64.tar.gz passed its smoke test.
+exit 0
+
+$ ls -la target/release-archives
+total 6200
+drwxr-xr-x 2 user user    4096 Dec 11 21:40 .
+drwxr-xr-x 5 user user    4096 Dec 11 21:40 ..
+-rw-r--r-- 1 user user 6337376 Dec 11 21:40 mandelbrot-0.1.1-linux-x86_64.tar.gz
+
+$ git tag --list   (no tag is created by a dry run)
+(none)
+
+$ bash scripts/release/notes.sh 0.1.1 v0.1.1 rawdawg-audio/mandelbrot | head -3
+**Mandelbrot 0.1.1**: a recursive spectral synthesizer (an instrument), as CLAP and VST3.
+
+> Packages are **unsigned**. Release gates that need real audio hardware, manual
+exit 0
+
+Not part of this replay, because they exist only on GitHub: the check that CI is green for the commit
+(scripts/release/check_ci.py, tested with recorded run lists in scripts/test_release_scripts.py), the Windows
+build job (MSVC), the upload of the archives between jobs, and the publishing job, which a dry run skips.
