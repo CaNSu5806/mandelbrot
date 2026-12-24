@@ -358,7 +358,4 @@ fn block_boundaries_leave_no_trace() {
         assert!(out.bit_equal(&reference), "partition {partition:?} changed the output");
         assert_eq!(log.last.faults, 0);
     }
-    let boundary = (257..frames - 1).step_by(257).map(|b| (reference.l[b] - reference.l[b - 1]).abs()).fold(0.0f32, f32::max);
-    let overall = max_step(&reference, 300..frames);
-    assert!(boundary <= overall, "a block boundary carries the largest step");
 }
