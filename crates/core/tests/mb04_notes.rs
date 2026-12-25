@@ -10,7 +10,7 @@ use mb_core::engine::{Engine, Tail};
 use mb_core::envelope::Stage;
 use mb_core::midi::{EventKind, NoteAddr, ANY};
 use mb_core::params::{ParamId as P, ParamValues};
-use mb_core::voice::{NoteEnd, LEDGER_CAPACITY, MAX_VOICES, STEAL_FADE};
+use mb_core::voice::{NoteEnd, LEDGER_CAPACITY, STEAL_FADE};
 
 const FS: f64 = 48_000.0;
 
